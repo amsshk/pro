@@ -392,6 +392,35 @@ main{background:transparent}
 .hiw-hub b{font-size:17px}.hiw-hub span{font-size:14px;color:var(--muted)}
   .srctag { font-size: 11px; font-weight: 600; white-space: nowrap; align-self: flex-start; }
   .elead .srctag { margin-bottom: 4px; }
+
+.pa{background:linear-gradient(160deg,var(--violet-card),var(--card) 55%);border:1px solid var(--violet-edge);border-radius:20px;padding:28px;display:flex;flex-direction:column;gap:22px;min-width:0}
+.pa-head{display:flex;flex-direction:column;gap:6px}
+.pa-eyebrow{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--violet-txt);font-weight:600}
+.pa-head h2{font-size:26px;letter-spacing:-.01em}
+.pa-lead{margin:0;color:var(--muted);font-size:15px;max-width:60ch}
+.pa-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.pa-stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:2px}
+.pa-stat b{font-family:var(--head);font-size:30px;line-height:1.1;color:var(--violet-txt)}
+.pa-stat span{font-size:13px;color:var(--text);font-weight:500}.pa-stat small{font-size:12px;color:var(--dim)}
+.pa-day{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);font-weight:600;margin:4px 0 2px}
+.pa-tl{display:flex;flex-direction:column;position:relative}
+.pa-ev{display:grid;grid-template-columns:36px 1fr auto;gap:14px;align-items:start;padding:10px 0;position:relative}
+.pa-ev:not(:last-child)::before{content:"";position:absolute;left:17px;top:46px;bottom:-10px;width:2px;background:var(--line)}
+.pa-ic{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:var(--win-bg);color:var(--win-txt);position:relative;z-index:1}
+.pa-ic.email{background:var(--violet-chip);color:var(--violet-txt)}
+.pa-ic.problem{background:var(--amber-chip);color:var(--amber-txt)}
+.pa-ev .t{font-size:15px;line-height:1.4;overflow-wrap:anywhere;padding-top:1px}
+.pa-ev .t b{font-weight:600}
+.pa-ev.problem .t{color:var(--amber-txt)}
+.pa-ev time{font-size:12px;color:var(--dim);white-space:nowrap;padding-top:4px}
+.pa-alert{display:grid;grid-template-columns:40px 1fr;gap:14px;padding:18px 20px;border-radius:16px;background:var(--amber-bg);border:1px solid var(--amber-chip)}
+.pa-alert .pa-ic{background:var(--amber);color:#fff;width:40px;height:40px;border-radius:12px}
+.pa-alert h3{margin:0 0 4px;font-family:var(--head);font-size:18px;color:var(--amber-txt)}
+.pa-alert p{margin:0;font-size:14px;line-height:1.5}.pa-alert small{display:block;margin-top:6px;color:var(--muted);font-size:12px}
+.pa-empty{align-items:flex-start}
+:root[data-theme="dark"] .pa{background:linear-gradient(160deg,rgba(94,148,0,.12),var(--card) 60%);border-color:rgba(94,148,0,.35)}
+:root[data-theme="dark"] .pa-alert{background:rgba(220,38,38,.12);border-color:rgba(220,38,38,.35)}
+@media (max-width:560px){.pa{padding:20px}.pa-ev{grid-template-columns:36px 1fr}.pa-ev time{grid-column:2;padding-top:0}.pa-ev:not(:last-child)::before{top:46px}}
 </style>
 </head>
 <body>
@@ -4653,36 +4682,46 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
   // ---------- Home: what ProAds did for the business (recorded facts only) ----------
   function activityBlocks(act) {
     if (!act) return [];
+    const D = { sent: "M5 12l4 4 10-10", kept: "M5 12h14M5 8h14M5 16h14", built: "M12 5v14M5 12h14", email: "M4 6h16v12H4zM4 7l8 6 8-6", problem: "M12 8v5M12 16.5v.01M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" };
+    const pic = (k, d) => h("span", { class: "pa-ic " + k, "aria-hidden": "true" }, h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: d || D[k] || D.sent })));
+    const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     const when = (ts) => new Date(ts * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    const dayOf = (ts) => { const d = new Date(ts * 1000), t = new Date(); const k = (x) => x.getFullYear() * 1e4 + x.getMonth() * 100 + x.getDate(); const y = new Date(t); y.setDate(t.getDate() - 1);
+      return k(d) === k(t) ? "Today" : k(d) === k(y) ? "Yesterday" : d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }); };
     const out = [];
-    (act.attention || []).forEach((a) => out.push(h("div", { class: "result err", role: "alert" }, h("span", {},
-      h("b", {}, a.billing ? "TikTok has stopped delivering your ads. " : "Needs your attention. "), a.text + " ",
-      a.billing ? (a.emailed_at ? "ProAds emailed you about it on " + when(a.emailed_at) + ". " : "") + "Add balance to your TikTok ad account to start delivery again. " : "",
-      h("span", { class: "small" }, "ProAds checked at " + when(a.checked_at) + ".")))));
-    const c = act.counts || {};
-    const tiles = [["Paid orders sent to TikTok", c.tiktok_accepted, "accepted by TikTok"], ["Paid orders sent to Meta", c.meta_accepted, "accepted by Meta"],
-      ["Campaigns ProAds built", c.campaigns, "published for you"], ["Sales kept out of your ads", c.kept_out, "refunded or counted twice"],
-      ["Emails sent to you", c.emails, "alerts and updates"]].filter(([, v]) => v > 0);
-    if (tiles.length) out.push(h("div", { class: "adkpis", "aria-label": "What ProAds did" }, tiles.map(([a, b, note]) =>
-      h("div", {}, h("span", {}, a), h("b", {}, fmt.format(b)), h("span", { style: "font-size:11px" }, note)))));
-    const MARK = { sent: ["✓", "#15803D"], kept: ["=", "#15803D"], built: ["+", "#15803D"], email: ["✉", "#5E9400"], problem: ["!", "#B45309"] };
-    const list = h("div", { style: "display:flex;flex-direction:column;gap:2px" });
-    let all = false;
-    const draw = () => list.replaceChildren(...(all ? act.items : act.items.slice(0, 12)).map((it) => {
-      const [mk, col] = MARK[it.kind] || MARK.sent;
-      return h("div", { style: "display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)" },
-        h("span", { "aria-hidden": "true", style: "flex:none;width:22px;height:22px;border-radius:50%;border:1.5px solid " + col + ";color:" + col + ";display:grid;place-items:center;font-size:12px;font-weight:700" }, mk),
-        h("span", { style: "display:flex;flex-direction:column;gap:2px;min-width:0" }, h("span", { style: "font-size:14px;overflow-wrap:anywhere" + (it.kind === "problem" ? ";color:var(--amber-txt)" : "") }, it.text),
-          h("span", { class: "small" }, when(it.at))));
-    }), ...(act.items.length > 12 && !all ? [h("button", { class: "btn btn-ghost", type: "button", style: "align-self:flex-start;margin-top:8px", onclick: () => { all = true; draw(); } }, "Show earlier")] : []));
-    if (act.items.length) {
-      draw();
-      out.push(h("section", { class: "card", "aria-labelledby": "act-h" }, h("h2", { id: "act-h", style: "font-size:20px;margin:0" }, "What ProAds did for you"), list));
-    } else {
-      out.push(h("section", { class: "card empty" }, h("h2", {}, "ProAds has nothing to report yet"),
-        h("p", { class: "sub" }, "Once your sales and ad account are connected, every sale ProAds sends to your ads, every campaign it builds and every alert it emails you is listed here."),
+    (act.attention || []).forEach((a) => out.push(h("div", { class: "pa-alert", role: "alert" }, pic("problem"),
+      h("div", {}, h("h3", {}, a.billing ? "TikTok has stopped delivering your ads" : "Needs your attention"),
+        h("p", {}, a.text + " ", a.billing ? "Add balance to your TikTok ad account to start delivery again." : ""),
+        h("small", {}, (a.billing && a.emailed_at ? "ProAds emailed you about it on " + when(a.emailed_at) + " · " : "") + "Checked " + when(a.checked_at))))));
+    const c = act.counts || {}, f = (n) => fmt.format(n);
+    const stats = [[c.tiktok_accepted, "orders sent to TikTok", "accepted by TikTok"], [c.meta_accepted, "orders sent to Meta", "accepted by Meta"],
+      [c.campaigns, "campaigns built", "published for you"], [c.kept_out, "sales kept out", "refunded or counted twice"],
+      [c.emails, "emails sent", "alerts and updates"]].filter(([v]) => v > 0);
+    const head = h("div", { class: "pa-head" }, h("span", { class: "pa-eyebrow" }, "ProAds · working for you"), h("h2", { id: "act-h" }, "What ProAds did for you"));
+    if (!act.items.length) {
+      out.push(h("section", { class: "pa pa-empty", "aria-labelledby": "act-h" }, head,
+        h("p", { class: "pa-lead" }, "Once your sales and ad account are connected, every sale ProAds sends to your ads, every campaign it builds and every alert it emails you is listed here."),
         h("a", { class: "btn btn-primary", href: "#/upload" }, "Connect your sales")));
+      return out;
     }
+    const lead = stats.length ? "Everything below was done by ProAds and recorded when it happened." : "Everything below was done by ProAds and recorded when it happened.";
+    const list = h("div", {});
+    let all = false;
+    const draw = () => {
+      const items = all ? act.items : act.items.slice(0, 12), kids = []; let day = null, tl = null;
+      items.forEach((it) => {
+        const dd = dayOf(it.at);
+        if (dd !== day) { day = dd; kids.push(h("div", { class: "pa-day" }, dd)); tl = h("div", { class: "pa-tl" }); kids.push(tl); }
+        const k = D[it.kind] ? it.kind : "sent";
+        tl.appendChild(h("div", { class: "pa-ev " + k }, pic(k), h("div", { class: "t" }, it.text), h("time", { datetime: new Date(it.at * 1000).toISOString() }, hhmm(it.at))));
+      });
+      if (act.items.length > 12 && !all) kids.push(h("button", { class: "btn btn-ghost", type: "button", style: "align-self:flex-start;margin-top:10px", onclick: () => { all = true; draw(); } }, "Show earlier"));
+      list.replaceChildren(...kids);
+    };
+    draw();
+    out.push(h("section", { class: "pa", "aria-labelledby": "act-h" }, head, h("p", { class: "pa-lead" }, lead),
+      stats.length ? h("div", { class: "pa-stats", "aria-label": "Totals" }, stats.map(([v, a, n]) => h("div", { class: "pa-stat" }, h("b", {}, f(v)), h("span", {}, a), h("small", {}, n)))) : null,
+      list));
     return out;
   }
 
