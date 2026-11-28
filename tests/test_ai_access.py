@@ -91,3 +91,21 @@ def test_openapi_for_chatgpt_and_mcp_for_claude(app):
     assert out["content"][0]["type"] == "text" and "orders" in out["content"][0]["text"]
     assert rpc("tools/call", {"name": "publish_campaign"}).json["error"]["code"] == -32602
     assert c.post("/ai/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"}, headers=bearer(k)).status_code == 202
+
+
+def test_owner_key_reads_other_businesses_but_nobody_else_can(tmp_path):
+    a = create_app({"pro": {"api_key": "owner-key-0123456789abcd", "name": "ProAds", "currency": "AED", "admin": True},
+                    "shop": {"api_key": KEY, "name": "Bynawi", "currency": "AED"}}, str(tmp_path / "t.db"), start_worker=False)
+    c = a.test_client()
+    owner = make_key(c, "pro", "owner-key-0123456789abcd")["key"]
+    client = make_key(c)["key"]
+    rpc = lambda k, m, p=None: c.post("/ai/mcp", json={"jsonrpc": "2.0", "id": 1, "method": m, "params": p or {}}, headers=bearer(k)).json
+    assert "list_businesses" in {t["name"] for t in rpc(owner, "tools/list")["result"]["tools"]}
+    assert "list_businesses" not in {t["name"] for t in rpc(client, "tools/list")["result"]["tools"]}
+    assert "list_businesses" not in {t["name"] for t in rpc(client, "tools/list")["result"]["tools"]}
+    ids = {b["id"] for b in c.get("/ai/v1/businesses", headers=bearer(owner)).json["businesses"]}
+    assert "shop" in ids
+    assert c.get("/ai/v1/overview?business=shop", headers=bearer(owner)).status_code == 200
+    assert c.get("/ai/v1/overview?business=nope", headers=bearer(owner)).status_code == 404
+    assert c.get("/ai/v1/businesses", headers=bearer(client)).status_code == 403
+    assert c.get("/ai/v1/overview?business=pro", headers=bearer(client)).status_code == 403       # a client can never read another business

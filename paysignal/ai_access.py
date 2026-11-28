@@ -55,6 +55,11 @@ WRITE_TOOLS = [
 ]
 SCOPES = ("read", "full")
 
+# Only for the ProAds owner's own key: look at any business, read only. Never writes, never reads customer details.
+BUSINESS_PARAM = {"business": {"type": "string", "description": "The business id from list_businesses (optional; default is your own)."}}
+ADMIN_TOOLS = [{"name": "list_businesses", "path": "/ai/v1/businesses", "params": {},
+                "description": "The businesses on ProAds: id, name and website. Use an id as `business` in the read tools."}]
+
 
 def hash_key(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
@@ -132,10 +137,12 @@ def openapi(base: str, write: bool = False) -> dict:
             "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}}, "security": [{"bearer": []}]}
 
 
-def mcp_tools(scope: str = "read") -> list[dict]:
+def mcp_tools(scope: str = "read", admin: bool = False) -> list[dict]:
     out = []
-    for t in tools_for(scope):
+    for t in tools_for(scope) + (ADMIN_TOOLS if admin else []):
         props = {}
+        if admin and not t.get("write"):
+            props.update({k: {"type": v["type"], "description": v["description"]} for k, v in BUSINESS_PARAM.items()})
         for k, v in t["params"].items():
             props[k] = {"type": v.get("type", "string"), "description": v["description"], **({"enum": v["enum"]} if "enum" in v else {})}
         w = bool(t.get("write"))

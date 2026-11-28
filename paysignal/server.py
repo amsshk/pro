@@ -4862,6 +4862,23 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
 
     def ai_read(tool: str, args: dict) -> dict:
         cid = ai_client()
+        if tool == "list_businesses":
+            if not is_admin(cid):
+                abort(403, "Only the ProAds owner's key can list businesses.")
+            with state.lock:
+                rows = [{"id": r["client_id"], "name": r["name"], "website": r["website"] or ""} for r in state.accounts.overview()]
+                rows += [{"id": k, "name": v.get("name") or k, "website": v.get("website") or ""} for k, v in state.clients.items() if k != cid]
+            return {"businesses": rows}
+        biz = str(args.get("business") or "").strip()
+        if biz and biz != cid:                           # the owner looking at another business: reading only, same views the owner sees
+            if not is_admin(cid):
+                abort(403, "Only the ProAds owner's key can read other businesses.")
+            with state.lock:
+                known = {r["client_id"] for r in state.accounts.overview()} | set(state.clients)
+            if biz not in known:
+                abort(404, "Unknown business. Call list_businesses.")
+            cid = biz
+            g.ai_client = biz
         if tool == "proads_overview":
             data = proads_results_view(cid)
         elif tool == "tiktok_campaigns":
@@ -4987,7 +5004,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
 
     @flask.get("/ai/v1/<name>")
     def ai_v1(name):
-        tool = {t["path"].rsplit("/", 1)[1]: t["name"] for t in ai_access.TOOLS}.get(name)
+        tool = {t["path"].rsplit("/", 1)[1]: t["name"] for t in ai_access.TOOLS + ai_access.ADMIN_TOOLS}.get(name)
         if not tool:
             abort(404, "Unknown call.")
         return ai_read(tool, request.args)
@@ -5018,10 +5035,10 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         if method == "ping":
             return ok({})
         if method == "tools/list":
-            return ok({"tools": ai_access.mcp_tools(scope)})
+            return ok({"tools": ai_access.mcp_tools(scope, admin=is_admin(g.ai_key["client_id"]))})
         if method == "tools/call":
             name = str(params.get("name") or "")
-            if name not in {t["name"] for t in ai_access.tools_for(scope)}:
+            if name not in {t["name"] for t in ai_access.tools_for(scope) + (ai_access.ADMIN_TOOLS if is_admin(g.ai_key["client_id"]) else [])}:
                 return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "Unknown tool"}}
             if name in {t["name"] for t in ai_access.WRITE_TOOLS}:
                 out, code = ai_write(name, params.get("arguments") or {})
