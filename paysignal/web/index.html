@@ -755,6 +755,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     ["#/buyers", "Buyers", "M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21c1.5-4 4.5-6 8-6s6.5 2 8 6M19 3l1.5 1.5L23 2"],
     ["#/funnel", "Purchase funnel", "M3 4h18l-7 8v6l-4 2v-8z"],
     ["#/learning", "Tracking", "M4 19V5M4 19h16M8 15l3-4 3 2 5-7"],
+    ["#/ai", "Connect your AI", "M9 3v4M15 3v4M7 7h10v6a5 5 0 0 1-10 0zM12 18v3"],
   ];
   // pages that live inside another one: the menu highlights the parent
   const PARENT = { "#/engines": "#/assistant", "#/experiments": "#/assistant", "#/whatsapp": "#/upload", "#/platforms": "#/upload", "#/followups": "#/competitors" };
@@ -4811,8 +4812,52 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     draw();
   }
 
+  // ---------- connect ChatGPT, Claude or any AI (read only) ----------
+  async function viewAI() {
+    const info = await api("/ai-access/" + cid());
+    const newKey = h("div", {});
+    const list = h("div", {});
+    const label = h("input", { type: "text", maxlength: "40", placeholder: "Name, e.g. My ChatGPT", "aria-label": "Name for this AI key", style: "max-width:260px" });
+    const code = (text) => h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0" },
+      h("code", { style: "word-break:break-all;background:var(--violet-card);border:1px solid var(--violet-edge);border-radius:8px;padding:6px 10px;font-size:13px" }, text),
+      h("button", { class: "btn btn-ghost", type: "button", onclick: () => copy(text) }, "Copy"));
+    function drawList(keys) {
+      list.replaceChildren(keys.length ? h("div", {}, keys.map((k) => h("div", { class: "between", style: "padding:8px 0;border-top:1px solid var(--line)" },
+        h("span", {}, h("b", {}, k.label), h("span", { class: "small" }, " · made " + new Date(k.created_at * 1000).toLocaleDateString() + (k.last_used ? " · last used " + new Date(k.last_used * 1000).toLocaleString() : " · not used yet"))),
+        h("button", { class: "btn btn-ghost", type: "button", onclick: async () => {
+          await api("/ai-access/" + cid() + "/" + k.id + "/revoke", { method: "POST" });
+          const fresh = await api("/ai-access/" + cid()); drawList(fresh.keys); toast("Key removed");
+        } }, "Remove")))) : h("p", { class: "sub", style: "margin:0" }, "No AI connected yet."));
+    }
+    drawList(info.keys);
+    async function make() {
+      try {
+        const r = await api("/ai-access/" + cid(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: label.value }) });
+        newKey.replaceChildren(h("div", { class: "card", style: "background:var(--violet-card);border-color:var(--violet-edge)" },
+          h("b", {}, "Your key. Copy it now, it is shown only once."), code(r.key)));
+        const fresh = await api("/ai-access/" + cid()); drawList(fresh.keys); label.value = "";
+      } catch (e) { toast(e.message); }
+    }
+    root.replaceChildren(layout("#/ai", [
+      h("header", {}, h("h1", {}, "Connect your AI"),
+        h("p", { class: "sub" }, "Let ChatGPT, Claude or any AI assistant read your ProAds numbers and answer questions about them. It can only read: it cannot change a campaign, go live, spend money or see customer details.")),
+      h("section", { class: "card" }, h("h2", {}, "1. Make a key"),
+        h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" }, label, h("button", { class: "btn btn-primary", type: "button", onclick: make }, "Make a read-only key")),
+        newKey, h("h3", { style: "margin:14px 0 4px;font-size:15px" }, "Your keys"), list),
+      h("section", { class: "card" }, h("h2", {}, "2a. ChatGPT"),
+        h("ol", { class: "list" },
+          h("li", {}, "In ChatGPT, create a GPT: Explore GPTs → Create → Configure → Actions → Create new action."),
+          h("li", {}, "Choose Import from URL and paste:"), code(info.openapi),
+          h("li", {}, "Authentication → API key → Auth type Bearer → paste your key."),
+          h("li", {}, "Save. Ask it: \"How did my TikTok campaign do this week?\""))),
+      h("section", { class: "card" }, h("h2", {}, "2b. Claude or any other AI that supports MCP"),
+        h("p", { class: "sub", style: "margin:0" }, "Add a remote MCP server with this address, and send your key as a Bearer token (header Authorization: Bearer your-key):"),
+        code(info.mcp), h("p", { class: "small", style: "margin:0" }, "Three tools: proads_overview, tiktok_campaigns, recent_orders. All read only.")),
+      h("p", { class: "small" }, "Anything you ask is shared with the AI company you use. Remove a key here at any time and it stops working straight away.")]));
+  }
+
   // ---------- router ----------
-  const VIEWS = { "#/platforms": viewPlatforms, "#/home": viewHome, "#/details": viewHome, "#/audit": viewAudit, "#/upload": viewUpload, "#/whatsapp": viewWhatsApp, "#/assistant": viewAssistant, "#/admin": viewAdmin, "#/billing": viewBilling, "#/competitors": viewCompetitors, "#/engines": viewEngines, "#/learning": viewLearning, "#/buyers": viewBuyers, "#/experiments": viewExperiments, "#/funnel": viewFunnel, "#/followups": viewCompetitors };
+  const VIEWS = { "#/platforms": viewPlatforms, "#/home": viewHome, "#/details": viewHome, "#/audit": viewAudit, "#/upload": viewUpload, "#/whatsapp": viewWhatsApp, "#/assistant": viewAssistant, "#/admin": viewAdmin, "#/billing": viewBilling, "#/competitors": viewCompetitors, "#/engines": viewEngines, "#/learning": viewLearning, "#/buyers": viewBuyers, "#/experiments": viewExperiments, "#/funnel": viewFunnel, "#/ai": viewAI, "#/followups": viewCompetitors };
   function go(hash) { if (location.hash !== hash) location.hash = hash; else route(); }
   async function route() {
     const [path, query] = location.hash.split("?");

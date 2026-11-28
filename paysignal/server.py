@@ -41,13 +41,13 @@ from zoneinfo import ZoneInfo
 from typing import Optional
 from urllib.parse import urlencode
 
-from flask import Flask, Response, abort, jsonify, redirect, request, send_from_directory
+from flask import Flask, Response, abort, g, jsonify, redirect, request, send_from_directory
 
 from .connectors import parse_csv, parse_shopify_webhook, parse_stripe_event
 from .connectors.shopify import verify_hmac
 from .connectors.stripe import verify_signature
 from .engine import Engine
-from . import ads_watch, affiliates, builder_rules, audience_sync, checklink, proads_results, trial_mail, client_mail, audiences, digest, followups, impact, leads, results, export, growth, mailer, news, shopify_app, tiktok, tiktok_api, whatsapp, windsor
+from . import ai_access, ads_watch, affiliates, builder_rules, audience_sync, checklink, proads_results, trial_mail, client_mail, audiences, digest, followups, impact, leads, results, export, growth, mailer, news, shopify_app, tiktok, tiktok_api, whatsapp, windsor
 from .identity import hash_phone, normalize_phone
 from .accounts import AccountStore, Limiter, check_password, hash_password, validate_signup
 from .ai import MetaAI
@@ -199,6 +199,7 @@ class App:
         self.check_links = checklink.CheckLinkStore(self.store.db)
         self.trial_mails = trial_mail.TrialMailStore(self.store.db)
         self.client_mails = client_mail.ClientMailStore(self.store.db)
+        self.ai_keys = ai_access.AIKeyStore(self.store.db)
         self.store.db.execute("CREATE TABLE IF NOT EXISTS meta_pixel_links (client_id TEXT PRIMARY KEY, pixel_id TEXT NOT NULL,"
                               " name TEXT, token_enc TEXT NOT NULL, added_at INTEGER NOT NULL)")
         self.store.db.commit()
@@ -387,6 +388,8 @@ class App:
 
     def require_key(self, client_id: str) -> None:
         """Accepts the business's access key (server settings) or a sign-in session token."""
+        if getattr(g, "ai_client", None) == client_id:
+            return                          # a verified read-only AI key: set only by ai_client() below, whose routes call just three read views
         cfg = self.config(client_id)
         given = request.headers.get("X-API-Key", "")
         expected = cfg.get("api_key", "")
@@ -4626,6 +4629,109 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             except Exception:
                 log.exception("campaign status check failed for %s", cid)
     state.sync_all_launch_status = sync_all_launch_status
+
+    # ---------------- connect ChatGPT, Claude or any AI assistant (read only) ----------------
+    @flask.get("/ai-access/<client_id>")
+    def ai_access_list(client_id):
+        state.require_key(client_id)
+        with state.lock:
+            return {"keys": state.ai_keys.list(client_id), "base": public_base(), "max": ai_access.MAX_ACTIVE,
+                    "openapi": public_base() + "/ai/openapi.json", "mcp": public_base() + "/ai/mcp"}
+
+    @flask.post("/ai-access/<client_id>")
+    def ai_access_create(client_id):
+        """A new read-only key. Shown once; only its hash is kept."""
+        state.require_key(client_id)
+        label = str((request.get_json(silent=True) or {}).get("label") or "My AI")
+        with state.lock:
+            made = state.ai_keys.create(client_id, label)
+        if not made:
+            abort(400, f"You already have {ai_access.MAX_ACTIVE} AI keys. Remove one first.")
+        log.info("AI key %s created for %s", made[0], client_id)
+        return {"id": made[0], "key": made[1], "note": "Copy it now. It is shown only once and can only read your numbers."}
+
+    @flask.post("/ai-access/<client_id>/<int:key_id>/revoke")
+    def ai_access_revoke(client_id, key_id):
+        state.require_key(client_id)
+        with state.lock:
+            ok = state.ai_keys.revoke(client_id, key_id)
+        return {"ok": ok}
+
+    def ai_client() -> str:
+        """The business behind a read-only AI key (Authorization: Bearer pak_...). Wrong keys are rate limited."""
+        lock_key = f"ai:{client_ip()}"
+        wait = state.login_limiter.locked_for(lock_key)
+        if wait:
+            abort(429, f"Too many wrong keys. Try again in {wait // 60 + 1} minutes.")
+        auth = request.headers.get("Authorization", "")
+        key = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        with state.lock:
+            cid = state.ai_keys.client_for(key) if key else None
+        if not cid:
+            state.login_limiter.fail(lock_key)
+            abort(401, "Missing or wrong AI key. Create one in ProAds under Connect your AI.")
+        g.ai_client = cid
+        return cid
+
+    def ai_read(tool: str, args: dict) -> dict:
+        cid = ai_client()
+        if tool == "proads_overview":
+            data = proads_results_view(cid)
+        elif tool == "tiktok_campaigns":
+            data = tiktok_live_data(cid, args.get("period") if args.get("period") in ("today", "7", "30", "90") else "30")
+        elif tool == "recent_orders":
+            data = orders_trace(cid)
+        else:
+            abort(404, "Unknown tool.")
+        return data if isinstance(data, dict) else (data.get_json() if hasattr(data, "get_json") else {})
+
+    @flask.get("/ai/openapi.json")
+    def ai_openapi():
+        return ai_access.openapi(public_base())
+
+    @flask.get("/ai/v1/<name>")
+    def ai_v1(name):
+        tool = {t["path"].rsplit("/", 1)[1]: t["name"] for t in ai_access.TOOLS}.get(name)
+        if not tool:
+            abort(404, "Unknown call.")
+        return ai_read(tool, request.args)
+
+    @flask.route("/ai/mcp", methods=["POST", "GET", "DELETE"])
+    def ai_mcp():
+        """A small MCP server (JSON-RPC over HTTP) with the same three read-only tools, for Claude and other MCP clients."""
+        if request.method != "POST":
+            return Response(status=405, headers={"Allow": "POST"})
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400
+        rid, method, params = body.get("id"), body.get("method"), body.get("params") or {}
+        ai_client()                                          # every call needs the key
+        if rid is None:                                      # notifications (e.g. notifications/initialized)
+            return Response(status=202)
+
+        def ok(result):
+            return {"jsonrpc": "2.0", "id": rid, "result": result}
+        if method == "initialize":
+            return ok({"protocolVersion": params.get("protocolVersion") or "2025-03-26", "capabilities": {"tools": {}},
+                       "serverInfo": {"name": "proads", "version": PROADS_VERSION},
+                       "instructions": "Read-only access to this business's ProAds results, TikTok campaigns and recent orders."})
+        if method == "ping":
+            return ok({})
+        if method == "tools/list":
+            return ok({"tools": ai_access.mcp_tools()})
+        if method == "tools/call":
+            name = str(params.get("name") or "")
+            if name not in {t["name"] for t in ai_access.TOOLS}:
+                return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "Unknown tool"}}
+            try:
+                data = ai_read(name, params.get("arguments") or {})
+                return ok({"content": [{"type": "text", "text": json.dumps(data, default=str)[:60000]}]})
+            except Exception as e:
+                code = getattr(e, "code", 500)
+                if code in (401, 429):
+                    raise
+                return ok({"isError": True, "content": [{"type": "text", "text": f"ProAds couldn't read that ({type(e).__name__})."}]})
+        return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "Method not found"}}
 
     @flask.get("/campaign/<client_id>/launches")
     def campaign_launches(client_id):
