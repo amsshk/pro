@@ -81,3 +81,30 @@ def test_home_results_follow_the_period_picked(tmp_path):
     assert month["orders"] == 2 and month["money"] == 1465.0
     assert week["window"]["period"] == "7" and week["window"]["start"] < week["window"]["end"]
     assert c.get("/proads-results/shop", headers=H).json["window"]["period"] == "all"
+
+
+def test_exact_shopify_numbers_for_the_circles(tmp_path):
+    from datetime import timedelta
+    a = create_app({"shop": {"api_key": "k" * 24, "name": "S", "currency": "AED"}}, str(tmp_path / "s.db"), start_worker=False)
+    st = a.extensions["paysignal"]
+    now = datetime.now(timezone.utc)
+    mkp = lambda src, ext, amt, mins, **kw: Payment(client_id="shop", source=src, external_id=ext, kind="purchase", amount=amt, currency="AED",
+                                                    occurred_at=now - timedelta(minutes=mins), **({"email": f"{ext}@b.com"} | kw))
+    c = a.test_client()
+    H = {"X-API-Key": "k" * 24}
+    assert c.get("/proads-results/shop?period=30", headers=H).json["shopify"]["known"] is False      # no Shopify orders yet
+    st.ingest("shop", [mkp("stripe", "ch_1", 965.0, 200, email=None)])                                 # arrives first
+    st.ingest("shop", [Payment(client_id="shop", source="shopify", external_id="5001", kind="purchase", amount=965.0, currency="AED",
+                               occurred_at=now - timedelta(minutes=200), email="x@b.com", ttclid="E.C.z")])   # same sale, kept as the Stripe copy
+    st.ingest("shop", [mkp("shopify", "5002", 400.0, 600, utm_source="instagram", utm_medium="paid")])
+    st.ingest("shop", [mkp("shopify", "5003", 300.0, 900)])                                            # fully refunded below
+    st.ingest("shop", [Payment(client_id="shop", source="shopify", external_id="refund:1", kind="refund", amount=300.0, currency="AED",
+                               occurred_at=now - timedelta(minutes=800), refund_of="5003")])
+    st.ingest("shop", [mkp("stripe", "ch_9", 111.0, 100)])                                             # a Stripe-only sale is not Shopify's
+    for i, mins in enumerate((50, 70, 90)):
+        st.store.db.execute("INSERT INTO checkouts (client_id, checkout_id, created_at, updated_at) VALUES (?,?,?,?)",
+                            ("shop", f"c{i}", int((now - timedelta(minutes=mins)).timestamp()), int(now.timestamp())))
+    st.store.db.commit()
+    sh = c.get("/proads-results/shop?period=7", headers=H).json["shopify"]
+    assert sh["known"] and sh["orders"] == 2 and sh["revenue"] == 1365.0, sh        # 965 (as Stripe twin) + 400
+    assert sh["from_tiktok"] == 1 and sh["from_meta"] == 1 and sh["checkouts"] == 3

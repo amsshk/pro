@@ -2502,6 +2502,40 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                             "tiktok": (t[0] if t else ("waiting" if tt_on else "not connected")), "tiktok_reason": (t[1] if t else None)})
         return {"orders": out}
 
+    def shopify_numbers(client_id: str, start: str) -> dict:
+        """Exact figures from this shop's Shopify orders since `start` (a date): paid orders, money kept after refunds, how many came
+        from a TikTok or Meta ad click, and checkouts started. A Shopify order that was kept as its Stripe twin still counts as Shopify."""
+        first = datetime.fromisoformat(start).replace(tzinfo=timezone.utc)
+        out = {"known": False, "orders": 0, "revenue": 0.0, "refunded": 0.0, "from_tiktok": 0, "from_meta": 0, "checkouts": None}
+        with state.lock:
+            eng = state.engine(client_id)
+            twins = {(r[0], r[1]) for r in state.store.db.execute(
+                "SELECT kept_source, kept_id FROM merged_payments WHERE client_id=? AND source='shopify'", (client_id,))}
+            purchases = eng.store.purchases(client_id)
+            out["known"] = bool(twins) or any(p.source == "shopify" for p in purchases)
+            for p in purchases:
+                if not (p.source == "shopify" or (p.source, p.external_id) in twins) or p.occurred_at < first:
+                    continue
+                ref = eng.store.refunded_amount(client_id, p.external_id)
+                if p.amount - ref <= 0.005:
+                    continue
+                out["orders"] += 1
+                out["revenue"] += p.amount - ref
+                out["refunded"] += ref
+                src = proads_results.from_ads(p)
+                if src == "tiktok":
+                    out["from_tiktok"] += 1
+                elif src == "meta":
+                    out["from_meta"] += 1
+            try:
+                if state.store.db.execute("SELECT 1 FROM checkouts WHERE client_id=? LIMIT 1", (client_id,)).fetchone():
+                    out["checkouts"] = state.store.db.execute("SELECT COUNT(*) FROM checkouts WHERE client_id=? AND created_at>=?",
+                                                              (client_id, int(first.timestamp()))).fetchone()[0]
+            except Exception:
+                pass
+        out["revenue"], out["refunded"] = round(out["revenue"], 2), round(out["refunded"], 2)
+        return out
+
     @flask.get("/proads-results/<client_id>")
     def proads_results_view(client_id):
         """Home: only what ProAds did for this business since it signed up (campaigns, spend, paid orders from
@@ -2576,6 +2610,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         out["currency"] = state.config(client_id).get("currency", "AED")
         out["meta_sent_total"], out["tiktok_sent_total"] = meta_tried, tt_tried
         out["window"] = {"start": start, "end": today.isoformat(), "period": period if days_n else "all"}
+        out["shopify"] = shopify_numbers(client_id, start)
         wk = int(time.time() - 7 * 86400)
         with state.lock:
             out["tiktok_7d"] = state.store.db.execute("SELECT COUNT(*) FROM tiktok_delivered WHERE client_id=? AND status='accepted'"

@@ -4140,11 +4140,11 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
   const countryName = (cc) => { try { return (regionNames && regionNames.of(cc)) || cc; } catch (e) { return cc; } };
   function river(stages) {
     // stages: [{label, value, fmt, tone}] — a flowing line from money spent to real results
-    const W = 900, H = 150, n = stages.length, gap = W / n, max = Math.max(...stages.map((x) => x.value || 0), 1);
+    const W = 900, H = 150, n = stages.length, gap = W / n, max = Math.max(...stages.map((x) => x.value || 0), 1), R = n > 6 ? 34 : 40, off = R + 6;
     const width = (v) => 3 + 16 * Math.log10(1 + 9 * (v || 0) / max);
     const g = [];
     for (let i = 0; i < n - 1; i++) {
-      const x1 = gap * i + gap / 2 + 46, x2 = gap * (i + 1) + gap / 2 - 46, y = 52;
+      const x1 = gap * i + gap / 2 + off, x2 = gap * (i + 1) + gap / 2 - off, y = 52;
       const leak = stages[i + 1].tone === "loss";
       g.push(h("path", { d: `M${x1} ${y} C${(x1 + x2) / 2} ${y - 18}, ${(x1 + x2) / 2} ${y + 18}, ${x2} ${y}`, fill: "none",
         stroke: leak ? "rgba(248,113,113,.25)" : "rgba(94,148,0,.25)", "stroke-width": width(stages[i + 1].value) + 6, "stroke-linecap": "round" }));
@@ -4153,8 +4153,8 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     }
     stages.forEach((st, i) => {
       const cx = gap * i + gap / 2, c = st.tone === "win" ? "#5E9400" : st.tone === "loss" ? "#DC2626" : K().text;
-      g.push(h("circle", { cx, cy: 52, r: 40, fill: K().bg, stroke: c, "stroke-width": st.tone ? 2.5 : 1.5 }));
-      g.push(h("text", { x: cx, y: 58, "text-anchor": "middle", fill: c, "font-size": 17, "font-weight": 700, "font-family": "Space Grotesk, Inter, sans-serif" }, st.fmt));
+      g.push(h("circle", { cx, cy: 52, r: R, fill: K().bg, stroke: c, "stroke-width": st.tone ? 2.5 : 1.5 }));
+      g.push(h("text", { x: cx, y: 58, "text-anchor": "middle", fill: c, "font-size": R < 40 ? 15 : 17, "font-weight": 700, "font-family": "Space Grotesk, Inter, sans-serif" }, st.fmt));
       g.push(h("text", { x: cx, y: 118, "text-anchor": "middle", fill: K().label, "font-size": 13 }, st.label));
       if (st.sub) g.push(h("text", { x: cx, y: 136, "text-anchor": "middle", fill: K().axis, "font-size": 11 }, st.sub));
     });
@@ -4698,8 +4698,22 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
           : said === tracked ? "TikTok and ProAds agree."
           : said > tracked ? "TikTok counts more than ProAds could tie to a TikTok click. TikTok also credits people who saw or clicked an ad earlier and then bought another way, for example through a Google ad. Judge TikTok by the paid orders ProAds confirms."
           : "ProAds tied more paid orders to TikTok than TikTok counted. Check that the TikTok pixel fires on your checkout.";
+        const sh = res && res.shopify && res.shopify.known ? res.shopify : null;           // exact figures from Shopify's orders
+        const stages = [
+          { label: "Spent", value: t.spend, fmt: fmt.format(Math.round(t.spend)), sub: cur },
+          { label: "Views", value: t.impressions, fmt: fmt.format(t.impressions) },
+          { label: "Clicked", value: t.clicks, fmt: fmt.format(t.clicks) },
+          { label: "TikTok says", value: said || 0, fmt: said === null ? "n/a" : fmt.format(said), sub: "purchases" },
+          ...(sh && sh.checkouts !== null ? [{ label: "Checkouts", value: sh.checkouts, fmt: fmt.format(sh.checkouts), sub: "Shopify" }] : []),
+          sh ? { label: "Paid orders", value: sh.orders, fmt: fmt.format(sh.orders), sub: "Shopify, all" , tone: sh.orders ? "win" : null }
+             : { label: "Paid orders", value: tr.orders || 0, fmt: fmt.format(tr.orders || 0), sub: "ProAds, all", tone: tr.orders ? "win" : null },
+          { label: "From TikTok", value: tracked, fmt: fmt.format(tracked), sub: "ad clicks", tone: tracked ? "win" : null },
+          sh ? { label: "Money kept", value: sh.revenue, fmt: fmt.format(Math.round(sh.revenue)), sub: cur + " net", tone: sh.revenue > 0 ? "win" : null }
+             : { label: "Money kept", value: tr.revenue || 0, fmt: fmt.format(Math.round(tr.revenue || 0)), sub: cur + " net", tone: tr.revenue > 0 ? "win" : null }];
         blockB = h("section", { class: "card", "aria-labelledby": "ans2" },
           h("div", { class: "between" }, h("h2", { id: "ans2", style: "font-size:20px;margin:0" }, "2 · Is TikTok telling the truth?"), chip()),
+          river(stages),
+          sh ? null : h("span", { class: "sub", style: "font-size:12px" }, "Paid orders and money kept come from your Shopify orders (after refunds) once Shopify is connected."),
           h("div", { class: "truth" },
             h("div", { class: "side" }, h("span", { class: "sub", style: "font-size:13px" }, "TikTok says"), h("span", { class: "big" }, said === null ? "n/a" : fmt.format(said)),
               h("span", { class: "sub", style: "font-size:13px" }, "payments counted by the pixel on your website")),
