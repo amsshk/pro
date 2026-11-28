@@ -51,3 +51,13 @@ def test_google_click_is_never_credited_to_tiktok_or_meta(tmp_path):
     assert proads_results.from_ads(g) is None
     both = mk("shopify", "5003", gclid="Cj0KCQ", ttclid="E.C.abc")
     assert proads_results.from_ads(both) == "tiktok"
+
+
+def test_new_sale_clears_every_cached_screen_for_that_business(tmp_path):
+    st = make(tmp_path)
+    st.ads_cache[("results", "shop")] = (1.0, {"old": 1})
+    st.ads_cache[("shop", "tt", "30")] = (1.0, {"old": 1})
+    st.ads_cache[("engines", "other")] = (1.0, {"keep": 1})
+    st.ingest("shop", [mk("stripe", "ch_9")])
+    assert ("results", "shop") not in st.ads_cache and ("shop", "tt", "30") not in st.ads_cache
+    assert ("engines", "other") in st.ads_cache                    # another business is left alone

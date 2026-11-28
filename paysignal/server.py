@@ -436,6 +436,8 @@ class App:
                         wa_matches.append((p, match))
         for p, match in wa_matches:
             self._wa_report(client_id, p, match)
+        if new:
+            self.drop_ad_caches(client_id)
         if new and getattr(self, "instant_meta", False):
             self.nudge_meta(client_id)
         return {"received": len(payments), "new": new, "duplicates": len(payments) - new}
@@ -445,6 +447,12 @@ class App:
     # Meta and TikTok never get one sale twice.
     PAYMENT_SOURCES = ("stripe", "shopify")
     MERGE_WINDOW = 15 * 60
+
+    def drop_ad_caches(self, client_id: str) -> None:
+        """Something real changed (a new sale, a campaign paused in TikTok): every screen rebuilds from the same fresh data
+        instead of one showing the new number while another still shows the old one."""
+        for k in [k for k in list(self.ads_cache) if isinstance(k, tuple) and client_id in k]:
+            self.ads_cache.pop(k, None)
 
     def _same_sale_elsewhere(self, client_id: str, p) -> bool:
         if p.source not in self.PAYMENT_SOURCES:
@@ -1591,7 +1599,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         if not row or not row["advertiser_id"]:
             return {"connected": False}
         hit = state.ads_cache.get((client_id, "tt", period))
-        if hit and time.time() - hit[0] < 600 and not fresh:
+        if hit and time.time() - hit[0] < 180 and not fresh:
             return hit[1]
         today = datetime.now(timezone.utc).date()
         start = today - timedelta(days=days_n - 1)
@@ -2502,7 +2510,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         except Exception:
             log.exception("TikTok status check failed for %s", client_id)
         hit = state.ads_cache.get(("results", client_id))
-        if hit and time.time() - hit[0] < 1800 and not fresh:
+        if hit and time.time() - hit[0] < 300 and not fresh:
             return hit[1]
         sync_launch_status(client_id, force=fresh)
         acct = state.accounts.get(client_id) or {}
@@ -4606,7 +4614,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                 changed[cid_] = now
         if changed:
             log.info("TikTok campaign status for %s updated: %s", client_id, changed)
-            state.ads_cache.pop(("results", client_id), None)
+            state.drop_ad_caches(client_id)
         return changed
     state.sync_tiktok_status = sync_tiktok_status
 
