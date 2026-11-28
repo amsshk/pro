@@ -201,6 +201,7 @@ label.f{display:flex;flex-direction:column;gap:6px;font-size:13px;color:#333;fon
 .chips{display:flex;gap:8px;flex-wrap:wrap}
 .chip{background:var(--card);border:1px solid var(--edge);border-radius:999px;padding:0 14px;min-height:44px;font-size:13px;cursor:pointer}
 .chip:hover{border-color:var(--violet)}
+.chip[aria-pressed="true"]{background:var(--violet);border-color:var(--violet);color:#fff;font-weight:600;box-shadow:0 0 0 3px var(--violet-chip),0 0 14px var(--violet-edge)}
 .plan{border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:14px}
 .adset{background:var(--soft);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px;font-size:14px}
 .ad{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:4px}
