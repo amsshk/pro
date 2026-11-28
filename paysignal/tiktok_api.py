@@ -333,6 +333,22 @@ def cta(value) -> str:
     v = CTA_ALIASES.get(v, v)
     return v if v in CTAS else "SHOP_NOW"
 AGE_GROUPS = ("AGE_18_24", "AGE_25_34", "AGE_35_44", "AGE_45_54", "AGE_55_100")
+# What the campaign is for. "sales" is proven live; the others use TikTok's own objective, optimisation and billing for that goal.
+GOALS = {
+    "sales": {"label": "Sales", "objective": "WEB_CONVERSIONS", "conversion": True},
+    "traffic": {"label": "Website visits", "objective": "TRAFFIC", "optimization_goal": "CLICK", "billing_event": "CPC", "conversion": False},
+    "video_views": {"label": "Video views", "objective": "VIDEO_VIEWS", "optimization_goal": "VIDEO_VIEW", "billing_event": "CPV", "conversion": False},
+    "reach": {"label": "Reach", "objective": "REACH", "optimization_goal": "REACH", "billing_event": "CPM", "conversion": False},
+}
+
+
+def goal_of(plan: dict) -> dict:
+    g = GOALS.get(str(plan.get("goal") or "sales"))
+    if not g:
+        raise TikTokAPIError("Choose a goal ProAds can build: " + ", ".join(x["label"] for x in GOALS.values()) + ".")
+    return g
+
+
 MIN_ADGROUP_DAILY_USD = 20.0            # TikTok's minimum daily budget per ad group
 
 
@@ -429,7 +445,8 @@ def publish(http, token: str, advertiser_id: str, plan: dict, videos: dict, land
     """Campaign (OFF) -> one ad group per plan ad set -> one video ad per plan ad. On any failure, the half-made
     campaign is deleted so nothing is left behind. videos: "<set>-<ad>" -> {"data": bytes} or {"url": str}."""
     from datetime import datetime, timezone
-    if event not in EVENTS:
+    goal = goal_of(plan)
+    if goal["conversion"] and event not in EVENTS:
         raise TikTokAPIError("Choose what TikTok should optimise for: add to cart, checkout or purchase.")
     countries = [c for c in (plan.get("targeting") or {}).get("countries") or ["AE"] if c in COUNTRY_IDS] or ["AE"]
     sets = plan.get("ad_sets") or []
@@ -442,7 +459,7 @@ def publish(http, token: str, advertiser_id: str, plan: dict, videos: dict, land
             created["campaign_id"] = str(existing_campaign_id)
         else:
             d = _post(http, token, "campaign/create", {"advertiser_id": advertiser_id, "campaign_name": str(plan.get("name") or "ProAds")[:500],
-                                                       "objective_type": "WEB_CONVERSIONS", "budget_mode": "BUDGET_MODE_INFINITE",
+                                                       "objective_type": goal["objective"], "budget_mode": "BUDGET_MODE_INFINITE",
                                                        "operation_status": "DISABLE"}, "creating the campaign")
             created["campaign_id"] = str(d.get("campaign_id"))
         age_min = int((plan.get("targeting") or {}).get("age_min") or 18)
@@ -454,14 +471,17 @@ def publish(http, token: str, advertiser_id: str, plan: dict, videos: dict, land
             body = {"advertiser_id": advertiser_id, "campaign_id": created["campaign_id"],
                     "adgroup_name": str(s.get("name") or f"Ad group {i + 1}")[:500], "promotion_type": "WEBSITE",
                     "placement_type": "PLACEMENT_TYPE_AUTOMATIC",          # TikTok's own advice: let it find the buyers
-                    "location_ids": [COUNTRY_IDS[c] for c in set_countries], "pixel_id": pixel_id,
-                    "optimization_goal": "CONVERT", "optimization_event": EVENTS[event], "billing_event": "OCPM",
+                    "location_ids": [COUNTRY_IDS[c] for c in set_countries],
                     "bid_type": "BID_TYPE_NO_BID", "budget_mode": "BUDGET_MODE_DAY", "budget": round(total * share, 2),
                     "schedule_type": "SCHEDULE_FROM_NOW",
                     "schedule_start_time": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
                     "pacing": "PACING_MODE_SMOOTH",
                     "operation_status": "DISABLE" if existing_campaign_id else "ENABLE",   # never spends until "Go live"
                     "skip_learning_phase": False}       # always learn: skipping it leaves TikTok with no buyer signal
+            if goal["conversion"]:
+                body.update({"pixel_id": pixel_id, "optimization_goal": "CONVERT", "optimization_event": EVENTS[event], "billing_event": "OCPM"})
+            else:                                                     # visits, views, reach: no Pixel event to learn from
+                body.update({"optimization_goal": goal["optimization_goal"], "billing_event": goal["billing_event"]})
             if ages:
                 body["age_groups"] = ages
             g = _post(http, token, "adgroup/create", body, f"creating ad group {i + 1}")
@@ -512,7 +532,7 @@ def publish(http, token: str, advertiser_id: str, plan: dict, videos: dict, land
             "countries": countries, "product_focus": plan.get("product_focus") or "", "offer": plan.get("offer") or "none",
             "added_to_existing": bool(existing_campaign_id),
             "adgroup_ids": [g["id"] for g in created["adgroups"]] if existing_campaign_id else [],
-            "event": event, "manager_url": f"https://ads.tiktok.com/i18n/perf/campaign?aadvid={advertiser_id}"}
+            "event": event if goal["conversion"] else "", "goal": plan.get("goal") or "sales", "manager_url": f"https://ads.tiktok.com/i18n/perf/campaign?aadvid={advertiser_id}"}
 
 
 class TikTokLaunchStore:

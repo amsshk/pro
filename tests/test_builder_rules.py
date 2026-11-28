@@ -81,3 +81,34 @@ def test_publish_uses_automatic_placement_and_each_ad_groups_countries(app):  # 
     groups = [b for _, p, b, _ in st.tiktok_api_http.calls if p == "adgroup/create"]
     assert [g["placement_type"] for g in groups] == ["PLACEMENT_TYPE_AUTOMATIC"] * 2 and all("placements" not in g for g in groups)
     assert [g["location_ids"] for g in groups] == [["290557"], ["102358"]] and [g["bid_type"] for g in groups] == ["BID_TYPE_NO_BID"] * 2
+
+
+def test_goals_other_than_sales_need_no_pixel_and_use_their_own_objective(app):  # noqa: F811
+    c, st, ids = setup_publish(app)
+    base = {**PLAN, "daily_budget": 100}
+    for goal, objective, opt, billing in (("traffic", "TRAFFIC", "CLICK", "CPC"), ("video_views", "VIDEO_VIEWS", "VIDEO_VIEW", "CPV"), ("reach", "REACH", "REACH", "CPM")):
+        st.tiktok_api_http.calls.clear()
+        body = {"plan": {**base, "goal": goal}, "media": {"0-0": f"media:{ids[0]}", "0-1": f"media:{ids[1]}"}, "landing_url": "bynawi.com"}
+        r = c.post("/campaign/shop/publish-tiktok", json=body, headers=H)
+        assert r.status_code == 200, r.get_json()
+        camp = [b for _, p, b, _ in st.tiktok_api_http.calls if p == "campaign/create"][0]
+        grp = [b for _, p, b, _ in st.tiktok_api_http.calls if p == "adgroup/create"][0]
+        assert camp["objective_type"] == objective and camp["operation_status"] == "DISABLE"
+        assert grp["optimization_goal"] == opt and grp["billing_event"] == billing and "pixel_id" not in grp and "optimization_event" not in grp
+        assert r.get_json()["goal"] == goal and r.get_json()["event"] == ""
+
+
+def test_sales_still_needs_a_pixel_and_unknown_goals_are_refused(app):  # noqa: F811
+    c, st, ids = setup_publish(app)
+    body = {"plan": {**PLAN, "goal": "sales"}, "media": {"0-0": f"media:{ids[0]}", "0-1": f"media:{ids[1]}"}, "landing_url": "bynawi.com"}
+    assert c.post("/campaign/shop/publish-tiktok", json=body, headers=H).status_code == 400            # no Pixel
+    body["plan"]["goal"] = "world_domination"; body["pixel_id"] = "777"
+    assert c.post("/campaign/shop/publish-tiktok", json=body, headers=H).status_code == 502
+    assert c.post("/campaign/shop", json={"daily_budget": 100, "platform": "tiktok", "tiktok_goal": "nope"}, headers=H).status_code == 400
+
+
+def test_tidy_tiktok_keeps_the_goal():
+    from paysignal import assistant
+    p = assistant.tidy_tiktok({"optimization": "purchase", "ad_sets": [{"name": "UAE", "ads": []}]}, "traffic")
+    assert p["goal"] == "traffic" and p["objective"] == "TRAFFIC" and p["optimization"] == "traffic"
+    assert assistant.tidy_tiktok({"ad_sets": []}, "bogus")["goal"] == "sales"

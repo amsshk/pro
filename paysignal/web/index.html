@@ -2477,7 +2477,11 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       ttNote.textContent = tt ? (ttA.advertiser_id ? "TikTok needs at least about 20 USD a day per ad group, and a video for every ad." :
         "Connect the TikTok ad account first (Connect > TikTok) to publish. You can still plan here.") : "";
     };
-    platformSel.addEventListener("change", syncPlatform); syncPlatform();
+    const ttGoals = [["sales", "Sales (purchases on your website)"], ["traffic", "Website visits"], ["video_views", "Video views"], ["reach", "Reach (most people see it)"]];
+    const ttGoal = h("select", { id: "tt-goal" }, ttGoals.map(([v, l]) => h("option", { value: v }, l)));
+    const ttGoalBox = h("label", { class: "f", for: "tt-goal" }, "What the campaign is for", ttGoal);
+    const syncGoal = () => { ttGoalBox.hidden = platformSel.value !== "tiktok"; };
+    platformSel.addEventListener("change", () => { syncPlatform(); syncGoal(); }); syncPlatform(); syncGoal();
     const out = h("div", { style: "display:flex;flex-direction:column;gap:12px" });
     const build = h("button", { class: "btn btn-primary", type: "submit" }, "Build campaign");
     const campForm = h("form", { style: "display:flex;flex-direction:column;gap:12px", onsubmit: async (e) => {
@@ -2485,7 +2489,8 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       out.replaceChildren(loading("Planning your campaign. This can take up to a minute…"));
       try {
         const r = await api("/campaign/" + cid(), { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ daily_budget: Number(budget.value), goal: goals[Number(goal.value)][0], conversion: goals[Number(goal.value)][1], notes: notes.value, platform: platformSel.value }) });
+          body: JSON.stringify({ daily_budget: Number(budget.value), goal: goals[Number(goal.value)][0], conversion: goals[Number(goal.value)][1], notes: notes.value, platform: platformSel.value,
+            tiktok_goal: platformSel.value === "tiktok" ? ttGoal.value : undefined }) });
         out.replaceChildren(renderPlan(r));
         loadHistory();
       } catch (err) {
@@ -2493,9 +2498,60 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       }
       build.disabled = false;
     } },
-      h("label", { class: "f", for: "platform" }, "Where the ads run", platformSel), ttNote,
+      h("label", { class: "f", for: "platform" }, "Where the ads run", platformSel), ttNote, ttGoalBox,
       h("div", { class: "grid2" }, h("label", { class: "f", for: "budget" }, curLabel, budget), h("label", { class: "f", for: "goal" }, "Goal", goal)),
       h("label", { class: "f", for: "notes" }, "Notes", notes), mediaBox(), build);
+
+    // manual: the client fills in every setting; nothing is written by the AI. It goes through the same preview and publish step.
+    const mName = h("input", { id: "m-name", required: true, maxlength: 100, placeholder: "e.g. Oud collection, November" });
+    const mGoal = h("select", { id: "m-goal" }, ttGoals.map(([v, l]) => h("option", { value: v }, l)));
+    const mBudget = h("input", { id: "m-budget", type: "number", min: 1, step: 5, required: true, value: ttA.currency === "AED" || !ttA.currency ? 100 : 30 });
+    const mCountries = [["AE", "UAE"], ["SA", "Saudi Arabia"], ["KW", "Kuwait"], ["QA", "Qatar"], ["BH", "Bahrain"], ["OM", "Oman"]].map(([c, l]) =>
+      ({ c, box: h("input", { type: "checkbox", id: "m-c-" + c, checked: c === "AE" ? true : null }), l }));
+    const mAds = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+    const adRows = [];
+    const addAd = () => {
+      if (adRows.length >= 5) return;
+      const n = adRows.length + 1;
+      const row = { head: h("input", { maxlength: 40, required: true, placeholder: "Headline (max 40)", "aria-label": "Ad " + n + " headline" }),
+        text: h("input", { maxlength: 100, required: true, placeholder: "Caption under the video (max 100)", "aria-label": "Ad " + n + " caption" }),
+        cta: h("select", { "aria-label": "Ad " + n + " button" }, [["SHOP_NOW", "Shop now"], ["ORDER_NOW", "Order now"], ["LEARN_MORE", "Learn more"]].map(([v, l]) => h("option", { value: v }, l))) };
+      adRows.push(row);
+      mAds.appendChild(h("div", { class: "adset", style: "gap:8px" }, h("b", { style: "font-size:14px" }, "Ad " + n), row.head, row.text, row.cta));
+      addBtn.hidden = adRows.length >= 5;
+    };
+    const addBtn = h("button", { class: "btn btn-ghost", type: "button", onclick: addAd }, "Add another ad");
+    addAd();
+    const mMsg = h("p", { class: "small", style: "margin:0;color:var(--amber)", role: "alert" });
+    const manualForm = h("form", { style: "display:none;flex-direction:column;gap:12px", onsubmit: (e) => {
+      e.preventDefault(); mMsg.textContent = "";
+      if (!ttA.advertiser_id) { mMsg.textContent = "Connect the TikTok ad account first (Connect > TikTok)."; return; }
+      const cs = mCountries.filter((x) => x.box.checked).map((x) => x.c);
+      if (!cs.length) { mMsg.textContent = "Pick at least one country."; return; }
+      const sales = mGoal.value === "sales";
+      const plan = { name: mName.value.trim(), platform: "tiktok", goal: mGoal.value, optimization: sales ? "purchase" : mGoal.value,
+        objective: "", daily_budget: Number(mBudget.value), currency: ttA.currency || adsCurrency(), targeting: { countries: cs, age_min: 18 },
+        ad_sets: [{ name: cs.length === 1 ? cs[0] : "GCC", budget_share: 1, countries: cs, placements: "Automatic", interests: [],
+          ads: adRows.map((r) => ({ hook: r.head.value.trim(), headline: r.head.value.trim(), primary_text: r.text.value.trim(), call_to_action: r.cta.value,
+            format: "video", video_brief: "", why: "" })) }], notes: [], product_focus: "", offer: "none", rationale: "", organic_plan: [], tests: [], kill_rules: [], what_to_watch: [] };
+      out.replaceChildren(renderPlan({ plan, platform: "tiktok", problems: [], notes: [], landing_url: "", draft_id: null, placement: null }));
+      out.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } },
+      h("p", { class: "small", style: "margin:0" }, "You choose everything. No AI writes anything. Next you add your videos and the website link, and it is created in TikTok switched off."),
+      h("label", { class: "f", for: "m-name" }, "Campaign name", mName),
+      h("label", { class: "f", for: "m-goal" }, "What the campaign is for", mGoal),
+      h("label", { class: "f", for: "m-budget" }, "Daily budget (" + (ttA.currency || adsCurrency()) + ")", mBudget),
+      h("fieldset", { style: "border:0;padding:0;margin:0;display:flex;gap:12px;flex-wrap:wrap" }, h("legend", { class: "small", style: "padding:0;margin-bottom:6px" }, "Countries"),
+        mCountries.map((x) => h("label", { style: "display:flex;gap:6px;align-items:center;font-size:14px", for: x.box.id }, x.box, x.l))),
+      mAds, addBtn, mMsg, h("button", { class: "btn btn-primary", type: "submit" }, "Continue"));
+    const modeBtn = (label, key) => h("button", { class: "chip", type: "button", "aria-pressed": key === "auto" ? "true" : "false", onclick: () => setMode(key) }, label);
+    const bAuto = modeBtn("Automatic", "auto"), bMan = modeBtn("Manual", "manual");
+    const setMode = (m) => {
+      campForm.style.display = m === "auto" ? "flex" : "none"; manualForm.style.display = m === "auto" ? "none" : "flex";
+      bAuto.setAttribute("aria-pressed", String(m === "auto")); bMan.setAttribute("aria-pressed", String(m !== "auto"));
+      out.replaceChildren();
+    };
+    const modeBar = h("div", { style: "display:flex;gap:8px", role: "group", "aria-label": "How to build" }, bAuto, bMan);
 
     const hist = h("div", { class: "scroll" }, loading());
     const when = (x) => x ? new Date(x.replace(" ", "T") + "Z").toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
@@ -2556,7 +2612,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
         h("section", { class: "card", "aria-labelledby": "chat" }, h("h2", { id: "chat" }, "Ask about your results"), chat, chips, chatForm),
         h("section", { class: "card", "aria-labelledby": "camp" },
           h("div", { class: "between" }, h("h2", { id: "camp" }, "Campaign builder"), h("span", { class: "badge b-neutral" }, "Nothing spends until you press Go live")),
-          campForm, out)),
+          modeBar, campForm, manualForm, out)),
       h("section", { class: "card", "aria-labelledby": "hist-h" },
         h("div", { class: "between" }, h("h2", { id: "hist-h" }, "Campaign history"), h("span", { class: "sub", style: "font-size:13px" }, "Every campaign you build is saved")),
         hist),
@@ -2594,7 +2650,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     const listOf = (title, xs) => Array.isArray(xs) && xs.length ? h("div", { style: "display:flex;flex-direction:column;gap:6px" }, h("b", { style: "font-size:14px" }, title), h("ul", { class: "list" }, xs.map((x) => h("li", { dir: "auto" }, typeof x === "string" ? x : JSON.stringify(x))))) : null;
     return h("div", { class: "plan" },
       h("div", { class: "between" }, h("b", { style: "font-size:16px", dir: "auto" }, p.name || "Campaign draft"),
-        h("span", { class: "sub", style: "font-size:13px" }, (p.platform === "tiktok" ? "TikTok · optimising for " + (p.optimization === "purchase" ? "purchases" : "add to cart") : (p.optimization || "Sales")) + " · " + fmt.format(Number(p.daily_budget || 0)) + " " + (p.currency || "") + "/day")),
+        h("span", { class: "sub", style: "font-size:13px" }, (p.platform === "tiktok" ? "TikTok · " + (({ traffic: "website visits", video_views: "video views", reach: "reach" })[p.goal] ? "goal: " + ({ traffic: "website visits", video_views: "video views", reach: "reach" })[p.goal] : "optimising for " + (p.optimization === "purchase" ? "purchases" : "add to cart")) : (p.optimization || "Sales")) + " · " + fmt.format(Number(p.daily_budget || 0)) + " " + (p.currency || "") + "/day")),
       p.rationale ? h("p", { style: "margin:0;line-height:1.6;color:" + K().body, dir: "auto" }, p.rationale) : null,
       sets.map((s) => h("div", { class: "adset" },
         h("div", { class: "between" }, h("b", { dir: "auto" }, s.name || "Ad set"), h("span", { class: "sub" }, share(s))),
@@ -2938,6 +2994,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     if (!r.can_publish) return h("div", { class: "result err" }, h("span", {}, "To publish this to TikTok, ",
       h("a", { href: "#/upload" }, "connect the TikTok ad account"), " (Connect > TikTok) and choose it."));
     const media = {}, cards = [], setters = [];
+    const salesGoal = !r.plan.goal || r.plan.goal === "sales";
     const landing = h("input", { id: "tt-url", value: r.landing_url || "", placeholder: "https://your-website.com", required: true });
     const pixelSel = h("select", { "aria-label": "Pixel" }, h("option", { value: "" }, "Loading your Pixels…"));
     const eventSel = h("select", { "aria-label": "Optimise for" },
@@ -3039,7 +3096,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     btn.addEventListener("click", async () => {
       const missing = cards.length - Object.keys(media).length;
       if (missing > 0) { box.replaceChildren(errorCard("Choose a video for every ad (" + missing + " missing): click \u201cChoose video\u201d under each ad (then \u201cFrom my TikTok ad account\u201d), or \u201cUpload videos\u201d.")); return; }
-      if (!pixelValue()) { box.replaceChildren(errorCard("Choose the Pixel (or type its number).")); return; }
+      if (salesGoal && !pixelValue()) { box.replaceChildren(errorCard("Choose the Pixel (or type its number).")); return; }
       if (/instagram\.com|tiktok\.com|facebook\.com|wa\.me/i.test(landing.value)) { box.replaceChildren(errorCard("The ads must open the shop's website (like https://bynawi.com), not a social profile: otherwise sales can't be tracked.")); return; }
       btn.disabled = true; box.replaceChildren(loading("Uploading the videos and creating the campaign in TikTok. This can take a few minutes…"));
       try {
@@ -3058,7 +3115,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     return h("div", { class: "adset", style: "gap:12px" },
       h("b", {}, "Publish to TikTok"),
       h("label", { class: "f", for: "tt-url" }, "Page the ads open (ProAds adds its TikTok tracking tags)", landing),
-      h("div", { class: "grid2" }, h("label", { class: "f" }, "Pixel", pixelSel, pixelIn, pixelErr), h("label", { class: "f" }, "Optimise for", eventSel)), pixelNote,
+      salesGoal ? h("div", { class: "grid2" }, h("label", { class: "f" }, "Pixel", pixelSel, pixelIn, pixelErr), h("label", { class: "f" }, "Optimise for", eventSel)) : null, salesGoal ? pixelNote : null,
       h("p", { class: "sub", style: "margin:0;font-size:13px" }, "Every TikTok ad is a vertical video (9:16, 9–30 seconds works best). Choose one per ad; the line under each says what the AI suggests filming."),
       placeNote, upBar, h("div", { style: "display:flex;gap:14px;flex-wrap:wrap" }, cards), btn, box);
   }

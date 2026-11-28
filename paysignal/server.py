@@ -3773,6 +3773,9 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         own = is_admin(client_id)                       # ProAds advertising itself: the result is a sign-up
         conversion = body.get("conversion") or ("signup" if own else "purchase")
         platform = "tiktok" if body.get("platform") == "tiktok" else "meta"
+        tt_goal = str(body.get("tiktok_goal") or "sales")
+        if tt_goal not in tiktok_api.GOALS:
+            abort(400, "Unknown goal. Choose one of: " + ", ".join(tiktok_api.GOALS))
         if own:
             product, landing = PROADS_PRODUCT, public_base() + "/"
         else:
@@ -3822,14 +3825,14 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                 revise = {"plan": prev["plan"], "change": str(body["revision"]).strip()}
             out = build_campaign(ai, ctx, budget, body.get("goal", ""), body.get("notes", ""),
                                  conversion=conversion, product=product, landing_url=landing,
-                                 budget_currency=budget_currency, platform=platform, revise=revise)
+                                 budget_currency=budget_currency, platform=platform, revise=revise, tiktok_goal=tt_goal)
         except PermissionError as e:
             abort(503, str(e))
         except (RuntimeError, CampaignError) as e:
             abort(502, str(e))
         out["platform"] = platform
         placement = None
-        if platform == "tiktok" and not own and isinstance(out.get("plan"), dict):
+        if platform == "tiktok" and not own and tt_goal == "sales" and isinstance(out.get("plan"), dict):
             with state.lock:
                 mine = state.tiktok_launches.list(client_id)
             plan_ = out["plan"]
@@ -3886,7 +3889,8 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         if not isinstance(plan, dict) or not isinstance(media_map, dict):
             abort(400, "send JSON with the 'plan' and its 'media'")
         pixel_id = str(body.get("pixel_id") or "")
-        if not pixel_id:
+        sales_goal = str(plan.get("goal") or "sales") == "sales"
+        if sales_goal and not pixel_id:
             abort(400, "Choose the Pixel TikTok should optimise with.")
         landing = (body.get("landing_url") or state.config(client_id).get("website", "")).strip()
         if re.search(r"(instagram|tiktok|facebook)\.com|wa\.me", landing, re.I):
@@ -3906,7 +3910,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                 videos[k] = {"data": v["video_bytes"]}
             elif isinstance(v, dict) and v.get("video_url"):
                 videos[k] = {"url": v["video_url"]}
-        existing_id = str(body.get("existing_campaign_id") or "")
+        existing_id = str(body.get("existing_campaign_id") or "") if sales_goal else ""      # other goals always get their own campaign
         if existing_id:
             with state.lock:
                 base = state.tiktok_launches.get(client_id, existing_id)

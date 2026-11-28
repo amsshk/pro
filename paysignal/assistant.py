@@ -232,11 +232,14 @@ NOTE_BANNED = ("why", "because", "learning", "expect", "monitor", "watch", "test
                "checks passed", "threshold", "hypothes", "optimi", "strategy", "recommend")
 
 
-def tidy_tiktok(plan: dict) -> dict:
-    plan["objective"] = "WEB_CONVERSIONS"
+def tidy_tiktok(plan: dict, goal: str = "sales") -> dict:
+    from . import tiktok_api
+    goal = goal if goal in tiktok_api.GOALS else "sales"
+    plan["goal"] = goal
+    plan["objective"] = tiktok_api.GOALS[goal]["objective"]
     plan["platform"] = "tiktok"
     o = str(plan.get("optimization")).lower()
-    plan["optimization"] = o if o in ("purchase", "checkout", "add_to_cart") else "purchase"
+    plan["optimization"] = (o if o in ("purchase", "checkout", "add_to_cart") else "purchase") if goal == "sales" else goal
     t = plan.get("targeting") if isinstance(plan.get("targeting"), dict) else {}
     countries = [c.upper() for c in t.get("countries") or [] if isinstance(c, str) and len(c) == 2] or ["AE"]
     try:
@@ -282,7 +285,7 @@ def tidy_tiktok(plan: dict) -> dict:
                      if str(n).strip() and not any(w in str(n).lower() for w in NOTE_BANNED)][:3]
     plan["product_focus"] = str(plan.get("product_focus") or "").strip()[:60]
     plan["offer"] = str(plan.get("offer") or "none").strip()[:60] or "none"
-    keep = ("name", "platform", "objective", "conversion_location", "optimization", "bid_strategy", "daily_budget",
+    keep = ("name", "platform", "goal", "objective", "conversion_location", "optimization", "bid_strategy", "daily_budget",
             "currency", "targeting", "ad_sets", "notes", "product_focus", "offer")
     for k in [k for k in plan if k not in keep]:
         del plan[k]
@@ -366,7 +369,8 @@ def build_campaign(ai: MetaAI, context: dict, daily_budget: float, goal: str = "
                    extra_instructions: str = "", conversion: str = "purchase", product: str = "",
                    landing_url: str = "", budget_currency: str = "", platform: str = "meta",
                    countries: Optional[list] = None, research: bool = True,
-                   search: Optional[Callable[[str], str]] = None, revise: Optional[dict] = None) -> dict:
+                   search: Optional[Callable[[str], str]] = None, revise: Optional[dict] = None,
+                   tiktok_goal: str = "sales") -> dict:
     conversion = "signup" if conversion == "signup" else "purchase"
     brief = {"daily_budget": daily_budget, "currency": budget_currency or context.get("currency", "AED"),
              "conversion": conversion,
@@ -376,6 +380,12 @@ def build_campaign(ai: MetaAI, context: dict, daily_budget: float, goal: str = "
     tiktok = platform == "tiktok"
     countries = [c.upper() for c in (countries or []) if isinstance(c, str) and len(c) == 2] or ["AE"]
     brief["countries"] = countries
+    if tiktok and tiktok_goal != "sales":
+        brief["tiktok_goal"] = {"traffic": "Website visits (Traffic objective): people who click through to the website",
+                                "video_views": "Video views (Video views objective): people who watch the video",
+                                "reach": "Reach (Reach objective): the most people possible see the ads"}.get(tiktok_goal, tiktok_goal)
+        brief["goal_rules"] = ("The campaign goal is NOT sales. Plan for the goal in tiktok_goal: ONE ad group (UAE or the countries in the notes), "
+                               "2-3 ads with different hooks, optimization set to the goal name, no purchase or cost-per-order budget logic.")
     if revise:                                              # change a plan the person has seen: keep everything else as it is
         brief["revise"] = {"current_plan": revise["plan"], "change_requested": str(revise["change"])[:1500],
                            "how": "Apply ONLY the change requested. Keep every other ad group, ad, budget, name and setting exactly as in "
@@ -408,7 +418,7 @@ def build_campaign(ai: MetaAI, context: dict, daily_budget: float, goal: str = "
         pass
     problems = validate_campaign(plan, daily_budget)
     if not problems:
-        plan = tidy_tiktok(plan) if tiktok else tidy_plan(plan, conversion)
+        plan = tidy_tiktok(plan, tiktok_goal) if tiktok else tidy_plan(plan, conversion)
         plan["currency"] = brief["currency"]
     return {"plan": plan, "problems": problems, "notes": notes, "model": reply.model, "landing_url": landing_url,
             "research_sources": {c: m.get("sources", []) for c, m in market.items()},
