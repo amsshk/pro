@@ -5156,7 +5156,8 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
           h("li", {}, "Authentication → API key → Auth type Bearer → paste your key."),
           h("li", {}, "Save. Ask it: \"How did my TikTok campaign do this week?\""))),
       h("section", { class: "card" }, h("h2", {}, "2b. Claude or any other AI that supports MCP"),
-        h("p", { class: "sub", style: "margin:0" }, "Add a remote MCP server with this address, and send your key as a Bearer token (header Authorization: Bearer your-key):"),
+        h("p", { class: "sub", style: "margin:0" }, h("b", {}, "Claude (claude.ai): "), "Settings → Connectors → Add custom connector, paste this address and leave everything else empty. Claude opens a ProAds page where you sign in and choose Read only or Full access. No key needed."),
+        h("p", { class: "sub", style: "margin:0" }, "Other apps that take a key: add this address and send the key as a Bearer token (header Authorization: Bearer your-key):"),
         code(info.mcp), h("p", { class: "small", style: "margin:0" }, "Read tools: proads_overview, tiktok_campaigns, proads_campaigns, recent_orders. A full-access key also gets plan_campaign, publish_campaign, pause_campaign and resume_campaign."),
         h("p", { class: "small", style: "margin:0" }, h("b", {}, "If the app says \"Authorization is reserved\": "), "use another header name, ", h("code", {}, "X-ProAds-Key"), " with your key as its value. If the app has no header field at all, put the key at the end of the address instead: ", h("code", {}, info.mcp + "/your-key"), ". Treat that address like a password.")),
       h("p", { class: "small" }, "Anything you ask is shared with the AI company you use. Remove a key here at any time and it stops working straight away.")]));

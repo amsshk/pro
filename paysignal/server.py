@@ -47,7 +47,7 @@ from .connectors import parse_csv, parse_shopify_webhook, parse_stripe_event
 from .connectors.shopify import verify_hmac
 from .connectors.stripe import verify_signature
 from .engine import Engine
-from . import activity, ai_access, ads_watch, affiliates, builder_rules, audience_sync, checklink, proads_results, trial_mail, client_mail, audiences, digest, followups, impact, leads, results, export, growth, mailer, news, shopify_app, tiktok, tiktok_api, whatsapp, windsor
+from . import activity, ai_access, oauth_mcp, ads_watch, affiliates, builder_rules, audience_sync, checklink, proads_results, trial_mail, client_mail, audiences, digest, followups, impact, leads, results, export, growth, mailer, news, shopify_app, tiktok, tiktok_api, whatsapp, windsor
 from .identity import hash_phone, normalize_phone
 from .accounts import AccountStore, Limiter, check_password, hash_password, validate_signup
 from .ai import MetaAI
@@ -200,6 +200,7 @@ class App:
         self.trial_mails = trial_mail.TrialMailStore(self.store.db)
         self.client_mails = client_mail.ClientMailStore(self.store.db)
         self.ai_keys = ai_access.AIKeyStore(self.store.db)
+        self.oauth = oauth_mcp.OAuthStore(self.store.db)
         self.activity = activity.ActivityStore(self.store.db)
         self.store.db.execute("CREATE TABLE IF NOT EXISTS meta_pixel_links (client_id TEXT PRIMARY KEY, pixel_id TEXT NOT NULL,"
                               " name TEXT, token_enc TEXT NOT NULL, added_at INTEGER NOT NULL)")
@@ -735,8 +736,14 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
         if request.is_secure or request.headers.get("X-Forwarded-Proto", "") == "https":
             resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        if request.path.startswith(("/auth/", "/status/", "/admin/", "/connect/")):
+        if request.path.startswith(("/auth/", "/status/", "/admin/", "/connect/", "/oauth/")):
             resp.headers.setdefault("Cache-Control", "no-store")
+        if request.path.startswith("/ai/") and resp.status_code == 401:       # tells an AI app where to sign in
+            resp.headers["WWW-Authenticate"] = f'Bearer resource_metadata="{public_base()}/.well-known/oauth-protected-resource"'
+        if request.path.startswith(("/.well-known/oauth", "/oauth/register", "/oauth/token", "/ai/")):
+            resp.headers["Access-Control-Allow-Origin"] = "*"
+            resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, MCP-Protocol-Version, X-ProAds-Key"
+            resp.headers["Access-Control-Expose-Headers"] = "WWW-Authenticate"
         return resp
 
     @flask.get("/health")
@@ -4847,7 +4854,8 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         with state.lock:
             found = state.ai_keys.lookup(key) if key else None
         if not found:
-            state.login_limiter.fail(lock_key)
+            if key:                                          # only a key that was sent and is wrong counts; a bare probe (an app looking for the sign-in) doesn't
+                state.login_limiter.fail(lock_key)
             abort(401, "Missing or wrong AI key. Create one in ProAds under Connect your AI.")
         g.ai_client, g.ai_key = found["client_id"], found
         return found["client_id"]
@@ -5027,6 +5035,108 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                     raise
                 return ok({"isError": True, "content": [{"type": "text", "text": f"ProAds couldn't read that ({type(e).__name__})."}]})
         return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "Method not found"}}
+
+
+    # ---------- sign-in for AI apps over OAuth (Claude connectors): they get an ordinary AI key, read only or full ----------
+    @flask.get("/.well-known/oauth-protected-resource")
+    @flask.get("/.well-known/oauth-protected-resource/ai/mcp")
+    def oauth_resource():
+        return {"resource": public_base() + "/ai/mcp", "authorization_servers": [public_base()], "bearer_methods_supported": ["header"],
+                "scopes_supported": ["read", "full"]}
+
+    @flask.get("/.well-known/oauth-authorization-server")
+    @flask.get("/.well-known/oauth-authorization-server/ai/mcp")
+    def oauth_metadata():
+        b = public_base()
+        return {"issuer": b, "authorization_endpoint": b + "/oauth/authorize", "token_endpoint": b + "/oauth/token",
+                "registration_endpoint": b + "/oauth/register", "response_types_supported": ["code"],
+                "grant_types_supported": ["authorization_code"], "code_challenge_methods_supported": ["S256"],
+                "token_endpoint_auth_methods_supported": ["none"], "scopes_supported": ["read", "full"]}
+
+    @flask.post("/oauth/register")
+    def oauth_register():
+        body = request.get_json(silent=True) or {}
+        with state.lock:
+            made = state.oauth.register(str(body.get("client_name") or ""), body.get("redirect_uris"))
+        if not made:
+            return jsonify({"error": "invalid_redirect_uri", "error_description": "Use https redirect addresses."}), 400
+        return jsonify({"client_id": made["client_id"], "client_name": made["name"], "redirect_uris": made["redirect_uris"],
+                        "grant_types": ["authorization_code"], "response_types": ["code"], "token_endpoint_auth_method": "none"}), 201
+
+    def oauth_request_ok(src) -> Optional[dict]:
+        """The sign-in request an app sent: its registered address, S256 code challenge. Anything off: show an error, never redirect."""
+        with state.lock:
+            app_ = state.oauth.client(src.get("client_id", ""))
+        uri = src.get("redirect_uri", "")
+        if not app_ or uri not in app_["redirect_uris"] or not src.get("code_challenge") or src.get("code_challenge_method", "S256") != "S256":
+            return None
+        return app_
+
+    @flask.get("/oauth/authorize")
+    def oauth_authorize():
+        a = request.args
+        app_ = oauth_request_ok(a) if a.get("response_type") == "code" else None
+        if not app_:
+            return Response("This sign-in link is not valid. Go back to the app and try connecting again.", status=400, mimetype="text/plain")
+        html = oauth_mcp.consent_page({"app": app_["name"], "client_id": app_["client_id"], "redirect_uri": a["redirect_uri"],
+                                       "code_challenge": a["code_challenge"], "state": a.get("state", "")})
+        resp = Response(html, mimetype="text/html")
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["X-Frame-Options"] = "DENY"
+        return resp
+
+    def oauth_business() -> str:
+        given = request.headers.get("X-API-Key", "")
+        with state.lock:
+            cid = state.accounts.session_client(given) if given else None
+            viewer = bool(cid) and state.accounts.session_viewer(given)
+        if not cid or viewer:
+            abort(401, "Sign in to ProAds first.")
+        return cid
+
+    @flask.get("/oauth/whoami")
+    def oauth_whoami():
+        cid = oauth_business()
+        return {"name": state.config(cid).get("name") or cid}
+
+    @flask.post("/oauth/approve")
+    def oauth_approve():
+        cid = oauth_business()
+        body = request.get_json(silent=True) or {}
+        app_ = oauth_request_ok(body)
+        if not app_:
+            abort(400, "This sign-in link is not valid. Go back to the app and try again.")
+        with state.lock:
+            code = state.oauth.issue_code(app_["client_id"], body["redirect_uri"], body["code_challenge"], cid, "full" if body.get("scope") == "full" else "read")
+        from urllib.parse import urlencode
+        sep = "&" if "?" in body["redirect_uri"] else "?"
+        log.info("AI app %s approved by %s (%s)", app_["name"], cid, body.get("scope"))
+        return {"redirect": body["redirect_uri"] + sep + urlencode({"code": code, **({"state": body["state"]} if body.get("state") else {})})}
+
+    @flask.post("/oauth/token")
+    def oauth_token():
+        f = request.form if request.form else (request.get_json(silent=True) or {})
+        if f.get("grant_type") != "authorization_code":
+            return jsonify({"error": "unsupported_grant_type"}), 400
+        with state.lock:
+            got = state.oauth.redeem(str(f.get("code") or ""), str(f.get("client_id") or ""), str(f.get("redirect_uri") or ""), str(f.get("code_verifier") or ""))
+        if not got:
+            return jsonify({"error": "invalid_grant"}), 400
+        business, scope, name = got
+        label = name[:40]
+        with state.lock:
+            made = state.ai_keys.create(business, label, scope)
+            if not made:                                      # five keys already: the oldest one this same app made makes room
+                old = next((k for k in state.ai_keys.list(business) if k["label"] == label), None)
+                if old:
+                    state.ai_keys.revoke(business, old["id"])
+                    made = state.ai_keys.create(business, label, scope)
+        if not made:
+            return jsonify({"error": "invalid_grant", "error_description": "Too many AI keys. Remove one in ProAds under Connect your AI."}), 400
+        resp = jsonify({"access_token": made[1], "token_type": "Bearer", "scope": scope})
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["Pragma"] = "no-cache"
+        return resp
 
     @flask.get("/campaign/<client_id>/launches")
     def campaign_launches(client_id):
