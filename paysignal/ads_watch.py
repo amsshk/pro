@@ -38,3 +38,32 @@ def due(groups: list[dict], accepted_7d: int, installed_at: float, today: str) -
         if accepted_7d >= LEARN_TARGET:
             out.append(("tt_learning_done", g["id"], {"adgroup": g["name"], "purchases": accepted_7d}))
     return out
+
+
+# TikTok's own words for an ad group's delivery status -> plain words. Anything not listed is NOT shown (ProAds does not guess).
+STATUS_WORDS = {
+    "BALANCE_EXCEED": ("stopped: the TikTok ad account balance ran out", True),
+    "BUDGET_EXCEED": ("stopped: its daily or total budget is used up", False),
+    "CAMPAIGN_EXCEED": ("stopped: the campaign budget is used up", False),
+    "AUDIT_DENY": ("rejected by TikTok's review", False),
+    "ADVERTISER_AUDIT_DENY": ("blocked: TikTok did not approve the ad account", False),
+    "REAUDIT": ("in TikTok's review", False),
+    "AUDIT": ("in TikTok's review", False),
+    "TIME_DONE": ("finished its schedule", False),
+}
+
+
+def describe(status: str) -> Optional[tuple]:
+    """(words, is_billing) for a TikTok ad group status, or None when it's normal or not one ProAds can word with certainty."""
+    s = str(status or "").upper().replace("ADGROUP_STATUS_", "").replace("CAMPAIGN_STATUS_", "")
+    return STATUS_WORDS.get(s)
+
+
+def problems(groups: list[dict]) -> list[dict]:
+    """Ad groups that are switched on but not delivering, in TikTok's own terms: [{adgroup, campaign, text, billing}]."""
+    out = []
+    for g in groups:
+        d = describe(g.get("status") or "")
+        if d:
+            out.append({"adgroup": g.get("name") or "", "campaign": g.get("campaign") or "", "text": d[0], "billing": d[1], "id": g.get("id") or ""})
+    return out

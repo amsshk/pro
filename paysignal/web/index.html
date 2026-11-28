@@ -4065,7 +4065,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
   }
 
   // ---------- home (Shopify-style) ----------
-  let homePeriod = "30", homeMetric = "sales";
+  let homePeriod = "30", homeMetric = "sales", moreOpen = false;
   try { homePeriod = localStorage.getItem("proads.period") || "30"; } catch (e) {}
   const PERIOD_LABELS = [["today", "Today"], ["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "12 months"]];
   const money0 = (v, cur) => fmt.format(Math.round(v)) + " " + cur;
@@ -4533,15 +4533,15 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       h("div", { class: "dlpop" }, dlBtn("pdf", "PDF report"), dlBtn("xlsx", "Excel (.xlsx)"), dlBtn("csv", "CSV (orders)")));
     root.replaceChildren(layout(here, [
       h("header", { class: "between homehead", style: "align-items:flex-end;flex-wrap:wrap;gap:12px" },
-        h("div", {}, h("h1", {}, "Home"), h("p", { class: "sub" }, "How your ads did, for the days you pick")),
-        h("div", { class: "homectl", style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%" }, periods, download)),
+        h("div", {}, h("h1", {}, "Home"), h("p", { class: "sub" }, "What ProAds did for " + (status ? status.name : "you")))),
       body]));
-    let d, al = null;
-    try { [d, al] = await Promise.all([api("/dashboard/" + cid() + "?period=" + encodeURIComponent(homePeriod)), api("/alerts/" + cid()).catch(() => null)]); }
+    let d, al = null, act = null;
+    try { [d, al, act] = await Promise.all([api("/dashboard/" + cid() + "?period=" + encodeURIComponent(homePeriod)), api("/alerts/" + cid()).catch(() => null),
+                                            api("/activity/" + cid()).catch(() => null)]); }
     catch (e) { if (e.message !== "signed out") body.replaceChildren(errorCard(e.message)); return; }
     const cur = d.currency;
     const sentHost = h("div", {});
-    const hero = d.mode !== "proads" ? homeAnswers(homePeriod, sentHost) : null;
+    const hero = d.mode !== "proads" ? homeAnswers(homePeriod, sentHost, act) : null;
     const alertsBox = al && al.alerts && al.alerts.length ? h("div", { style: "display:flex;flex-direction:column;gap:8px" }, al.alerts.map((a) =>
       h("div", { class: "result err", role: "alert" }, h("span", {}, h("b", {}, a.text + " "), a.fix)))) : null;
     const doneN = (d.setup || []).filter((x) => x.done).length;
@@ -4554,7 +4554,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
         h("span", { class: "sr" }, x.done ? "done" : "to do")))));
     if (d.mode !== "proads" && !d.has_data) {
       const [adsEmpty, leadsEmpty] = await Promise.all([adsSection(homePeriod), leadsCard()]);
-      body.replaceChildren(...[adsBanner(d.ads_access), hero, adsEmpty].filter(Boolean), h("section", { class: "card empty" }, h("h2", {}, "Your sales will show here"),
+      body.replaceChildren(...[adsBanner(d.ads_access), ...activityBlocks(act), hero, adsEmpty].filter(Boolean), h("section", { class: "card empty" }, h("h2", {}, "Your sales will show here"),
         h("p", { class: "sub" }, "Bring in your sales and this page fills with sales, real profit and orders, day by day."),
         h("a", { class: "btn btn-primary", href: "#/upload" }, "Bring in your sales")));
       return;
@@ -4627,17 +4627,18 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       h("span", {}, h("b", {}, "Money leaks: "), (lk.measured_per_month ? "about " + fmt.format(Math.round(lk.measured_per_month)) + " " + lk.currency + " a month measured" : "")
         + (lk.at_stake_per_month ? (lk.measured_per_month ? ", " : "") + "up to " + fmt.format(Math.round(lk.at_stake_per_month)) + " " + lk.currency + " more at stake" : "")
         + ". Biggest: " + lk.leaks[0].title + "."), h("span", { class: "ok" }, "See all →")) : null;
-    const more = h("details", { class: "morebox" },
-      h("summary", { style: "cursor:pointer;font-weight:600;font-size:16px;padding:12px 0" }, "More details: sales over time, ad platform breakdowns"),
+    const more = h("details", { class: "morebox", open: moreOpen || null },
+      h("summary", { style: "cursor:pointer;font-weight:600;font-size:16px;padding:12px 0" }, "Your numbers: ad results, sales and ad platforms"),
       h("div", { style: "display:flex;flex-direction:column;gap:24px;margin-top:8px" },
+        h("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%" }, periods, download), hero,
         h("h2", { style: "font-size:20px;margin:8px 0 -8px" }, "Sales (all channels)"), strip,
         h("section", { class: "card", "aria-label": "Chart" },
           h("div", { class: "between" }, h("h2", {}, label + " over time"),
             h("div", { style: "display:flex;gap:14px" }, h("span", { class: "key" }, h("i"), "This period"), h("span", { class: "key" }, h("i", { class: "prev" }), "Previous period"))),
           chartHost, extra),
         adsBox, sentHost));
-    body.replaceChildren(...[adsBanner(d.ads_access), hero].filter(Boolean), more);
-    more.addEventListener("toggle", () => { if (more.open) draw(); });          // the chart is measured when it becomes visible
+    body.replaceChildren(...[adsBanner(d.ads_access)].filter(Boolean), ...activityBlocks(act), more);
+    more.addEventListener("toggle", () => { moreOpen = more.open; if (more.open) draw(); });          // the chart is measured when it becomes visible
     draw();
     let lastW = chartHost.clientWidth, timer = null;
     const onResize = () => {
@@ -4649,11 +4650,47 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     strip.addEventListener("click", () => { const t = body.querySelector("section[aria-label=Chart] h2"); if (t) t.textContent = (M[homeMetric] || M.sales).label + " over time"; });
   }
 
+  // ---------- Home: what ProAds did for the business (recorded facts only) ----------
+  function activityBlocks(act) {
+    if (!act) return [];
+    const when = (ts) => new Date(ts * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    const out = [];
+    (act.attention || []).forEach((a) => out.push(h("div", { class: "result err", role: "alert" }, h("span", {},
+      h("b", {}, a.billing ? "TikTok has stopped delivering your ads. " : "Needs your attention. "), a.text + " ",
+      a.billing ? (a.emailed_at ? "ProAds emailed you about it on " + when(a.emailed_at) + ". " : "") + "Add balance to your TikTok ad account to start delivery again. " : "",
+      h("span", { class: "small" }, "ProAds checked at " + when(a.checked_at) + ".")))));
+    const c = act.counts || {};
+    const tiles = [["Paid orders sent to TikTok", c.tiktok_accepted, "accepted by TikTok"], ["Paid orders sent to Meta", c.meta_accepted, "accepted by Meta"],
+      ["Campaigns ProAds built", c.campaigns, "published for you"], ["Sales kept out of your ads", c.kept_out, "refunded or counted twice"],
+      ["Emails sent to you", c.emails, "alerts and updates"]].filter(([, v]) => v > 0);
+    if (tiles.length) out.push(h("div", { class: "adkpis", "aria-label": "What ProAds did" }, tiles.map(([a, b, note]) =>
+      h("div", {}, h("span", {}, a), h("b", {}, fmt.format(b)), h("span", { style: "font-size:11px" }, note)))));
+    const MARK = { sent: ["✓", "#15803D"], kept: ["=", "#15803D"], built: ["+", "#15803D"], email: ["✉", "#5E9400"], problem: ["!", "#B45309"] };
+    const list = h("div", { style: "display:flex;flex-direction:column;gap:2px" });
+    let all = false;
+    const draw = () => list.replaceChildren(...(all ? act.items : act.items.slice(0, 12)).map((it) => {
+      const [mk, col] = MARK[it.kind] || MARK.sent;
+      return h("div", { style: "display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)" },
+        h("span", { "aria-hidden": "true", style: "flex:none;width:22px;height:22px;border-radius:50%;border:1.5px solid " + col + ";color:" + col + ";display:grid;place-items:center;font-size:12px;font-weight:700" }, mk),
+        h("span", { style: "display:flex;flex-direction:column;gap:2px;min-width:0" }, h("span", { style: "font-size:14px;overflow-wrap:anywhere" + (it.kind === "problem" ? ";color:var(--amber-txt)" : "") }, it.text),
+          h("span", { class: "small" }, when(it.at))));
+    }), ...(act.items.length > 12 && !all ? [h("button", { class: "btn btn-ghost", type: "button", style: "align-self:flex-start;margin-top:8px", onclick: () => { all = true; draw(); } }, "Show earlier")] : []));
+    if (act.items.length) {
+      draw();
+      out.push(h("section", { class: "card", "aria-labelledby": "act-h" }, h("h2", { id: "act-h", style: "font-size:20px;margin:0" }, "What ProAds did for you"), list));
+    } else {
+      out.push(h("section", { class: "card empty" }, h("h2", {}, "ProAds has nothing to report yet"),
+        h("p", { class: "sub" }, "Once your sales and ad account are connected, every sale ProAds sends to your ads, every campaign it builds and every alert it emails you is listed here."),
+        h("a", { class: "btn btn-primary", href: "#/upload" }, "Connect your sales")));
+    }
+    return out;
+  }
+
   // ---------- Home: three plain questions, all for the same days ----------
   const TT_STATUS = { CAMPAIGN_STATUS_ENABLE: "Active", CAMPAIGN_STATUS_DISABLE: "Off", CAMPAIGN_STATUS_DELETE: "Deleted",
     CAMPAIGN_STATUS_BUDGET_EXCEED: "Budget used up", CAMPAIGN_STATUS_ADVERTISER_AUDIT: "In review", CAMPAIGN_STATUS_ADVERTISER_AUDIT_DENY: "Account not approved",
     CAMPAIGN_STATUS_ADVERTISER_ACCOUNT_INVALID: "Account problem", ENABLE: "Active", DISABLE: "Off" };
-  function homeAnswers(period, sentHost) {
+  function homeAnswers(period, sentHost, act) {
     const wrap = h("div", { style: "display:flex;flex-direction:column;gap:24px" }, h("section", { class: "card" }, loading("Reading your ads…")));
     (async () => {
       const ta = status && status.connections && status.connections.tiktok_ads;
@@ -4674,17 +4711,21 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       const orders = res ? res.orders : 0, money = res ? res.money : 0;
       const by = res && res.orders ? [res.orders_by.tiktok ? res.orders_by.tiktok + " from TikTok" : null, res.orders_by.meta ? res.orders_by.meta + " from Meta" : null].filter(Boolean).join(" · ") : "";
       const noAds = !spendKnown && !(res && res.campaigns);
+      // a return is only shown when ProAds has read the spend of every platform that has campaigns; otherwise it would be a guess
+      const hasMetaCamps = !!((mt && mt.has_campaigns) || ((res && res.campaign_list) || []).some((c) => c.platform === "Meta"));
+      const sure = (ttOn ? ttOk : true) && (hasMetaCamps ? mtOk : true) && spendKnown;
       const verdict = noAds ? "No ads yet. Build a campaign and this page shows what it earned."
+        : !sure ? "ProAds could not read the spend of every ad account just now, so it does not show a return. Try again in a few minutes."
         : spend > 0 && orders > 0 ? "Every 1 " + cur + " spent brought back " + (money / spend).toFixed(2) + " " + cur + ", and each paid order cost " + m(spend / orders) + "."
         : spend > 0 ? "No paid order could be tied to your ads in these days yet. Orders only count when ProAds can see which ad the buyer clicked."
         : "No ad spend in these days.";
       const blockA = h("section", { class: "card hero", "aria-labelledby": "ans1" },
         h("div", { class: "between" }, h("h2", { id: "ans1", style: "font-size:20px;margin:0" }, "1 · What did my ads get me?"), chip()),
         noAds ? null : h("div", { class: "adkpis" },
-          kpi("Spent on ads", spendKnown ? m(spend) : "–", ttOk && mtOk ? "TikTok + Meta" : ttOk ? "TikTok" : mtOk ? "Meta" : "ad account not connected"),
+          kpi("Spent on ads", sure ? m(spend) : "–", !sure ? "not fully read" : ttOk && mtOk ? "TikTok + Meta" : ttOk ? "TikTok" : "Meta"),
           kpi("Paid orders from ads", fmt.format(orders), by || null),
           kpi("Money from those orders", m(money), "after refunds"),
-          kpi("Back per 1 " + cur + " spent", spend > 0 && money > 0 ? (money / spend).toFixed(2) + " " + cur : "–")),
+          kpi("Back per 1 " + cur + " spent", sure && spend > 0 && money > 0 ? (money / spend).toFixed(2) + " " + cur : "–")),
         h("p", { style: "margin:0;font-size:16px;font-weight:600" }, verdict),
         noAds ? h("a", { class: "btn btn-primary", href: "#/assistant", style: "align-self:flex-start" }, "Build a campaign") : null,
         h("span", { class: "sub", style: "font-size:12px" }, "Counts paid orders ProAds could tie to an ad click, refunds taken off. All your sales are under More details."));
@@ -4737,17 +4778,21 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       }
 
       const rows = [];
-      if (ttOk) (tt.campaigns || []).filter((c) => c.on || c.spend > 0).forEach((c) => rows.push({ name: c.name, on: !!c.on, label: c.on ? (TT_STATUS[c.status] || "Active") : "Off",
-        detail: "TikTok · " + m(c.spend) + " · " + fmt.format(c.clicks || 0) + " clicks" }));
+      const stopped = (name) => ((act && act.attention) || []).find((a) => a.campaign === name);        // what ProAds saw TikTok report for its ad groups
+      if (ttOk) (tt.campaigns || []).filter((c) => c.on || c.spend > 0).forEach((c) => {
+        const st = c.on ? stopped(c.name) : null;
+        rows.push({ name: c.name, on: !!c.on && !st, label: st ? "Not delivering" : c.on ? (TT_STATUS[c.status] || "Active") : "Off", bad: !!st,
+          detail: "TikTok · " + m(c.spend) + " · " + fmt.format(c.clicks || 0) + " clicks" + (st ? " · " + st.text.replace(/^TikTok shows .*? as /, "") : "") });
+      });
       ((res && res.campaign_list) || []).filter((c) => c.platform === "Meta").forEach((c) => rows.push({ name: c.name, on: c.status === "ACTIVE", label: campState(c.status), detail: "Meta" }));
       rows.sort((a, b) => (b.on ? 1 : 0) - (a.on ? 1 : 0));
       const running = rows.filter((r) => r.on).length;
       const blockC = h("section", { class: "card", "aria-labelledby": "ans3" },
         h("div", { class: "between" }, h("h2", { id: "ans3", style: "font-size:20px;margin:0" }, "3 · What is running now?"),
-          h("span", { class: "badge " + (running ? "b-measured" : "b-neutral") }, running + " on")),
+          h("span", { class: "badge " + (running ? "b-measured" : "b-neutral") }, running + " delivering")),
         rows.length ? rows.map((r) => h("div", { class: "between", style: "gap:10px;font-size:14px;flex-wrap:wrap" },
           h("span", { style: "min-width:0;overflow-wrap:anywhere" }, h("b", {}, r.name), h("span", { class: "small" }, "  " + r.detail)),
-          h("span", { class: "badge " + (r.on ? "b-measured" : "b-neutral") }, r.label)))
+          h("span", { class: "badge " + (r.on ? "b-measured" : r.bad ? "b-loss" : "b-neutral") }, r.label)))
           : h("p", { class: "sub", style: "margin:0" }, "No campaigns yet."),
         h("a", { href: "#/assistant", style: "font-size:13px;align-self:flex-start" }, rows.length ? "Manage campaigns" : "Build a campaign"));
       wrap.replaceChildren(...[blockA, blockB, blockC].filter(Boolean));

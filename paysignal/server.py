@@ -47,7 +47,7 @@ from .connectors import parse_csv, parse_shopify_webhook, parse_stripe_event
 from .connectors.shopify import verify_hmac
 from .connectors.stripe import verify_signature
 from .engine import Engine
-from . import ai_access, ads_watch, affiliates, builder_rules, audience_sync, checklink, proads_results, trial_mail, client_mail, audiences, digest, followups, impact, leads, results, export, growth, mailer, news, shopify_app, tiktok, tiktok_api, whatsapp, windsor
+from . import activity, ai_access, ads_watch, affiliates, builder_rules, audience_sync, checklink, proads_results, trial_mail, client_mail, audiences, digest, followups, impact, leads, results, export, growth, mailer, news, shopify_app, tiktok, tiktok_api, whatsapp, windsor
 from .identity import hash_phone, normalize_phone
 from .accounts import AccountStore, Limiter, check_password, hash_password, validate_signup
 from .ai import MetaAI
@@ -200,6 +200,7 @@ class App:
         self.trial_mails = trial_mail.TrialMailStore(self.store.db)
         self.client_mails = client_mail.ClientMailStore(self.store.db)
         self.ai_keys = ai_access.AIKeyStore(self.store.db)
+        self.activity = activity.ActivityStore(self.store.db)
         self.store.db.execute("CREATE TABLE IF NOT EXISTS meta_pixel_links (client_id TEXT PRIMARY KEY, pixel_id TEXT NOT NULL,"
                               " name TEXT, token_enc TEXT NOT NULL, added_at INTEGER NOT NULL)")
         self.store.db.commit()
@@ -503,6 +504,8 @@ class App:
                    (client_id, p.source, p.external_id, twin.source, twin.external_id, int(time.time())))
         db.commit()
         self.store.fill_from_twin(client_id, twin.source, twin.external_id, p)
+        self.activity.log(client_id, "merge", f"Counted one sale once: {p.source.title()} and {twin.source.title()} both reported {p.amount:,.0f} {p.currency}, "
+                          "so your ads were not told about it twice.", f"{p.source}:{p.external_id}")
         log.info("%s: %s order %s is the same sale as %s %s; kept once", client_id, p.source, p.external_id, twin.source, twin.external_id)
         return True
 
@@ -2667,6 +2670,97 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         state.ads_cache[ckey] = (time.time(), out)
         return out
 
+    INTERNAL_MAILS = ("installed", "camp_baseline")
+
+    @flask.get("/activity/<client_id>")
+    def activity_view(client_id):
+        """Home: what ProAds did for this business. Recorded facts only (sales sent, campaigns published, emails sent, problems
+        ProAds saw at TikTok). Nothing estimated; what ProAds is not sure of is left out."""
+        state.require_key(client_id)
+        from zoneinfo import ZoneInfo
+        try:
+            tz = ZoneInfo(state.config(client_id).get("timezone") or "Asia/Dubai")
+        except Exception:
+            tz = ZoneInfo("Asia/Dubai")
+        day = lambda ts: datetime.fromtimestamp(ts, tz).date().isoformat()
+        plural = lambda n, w: f"{n:,} {w}" + ("" if n == 1 else "s")
+        items, counts = [], {}
+        with state.lock:
+            db = state.store.db
+            tt = db.execute("SELECT sent_at, status, reason, event_id FROM tiktok_delivered WHERE client_id=? ORDER BY sent_at DESC LIMIT 800",
+                            (client_id,)).fetchall()
+            meta = db.execute("SELECT at, purchases, received, error FROM capi_log WHERE client_id=? AND mode='live' AND COALESCE(sent,0)>0"
+                              " ORDER BY at DESC LIMIT 200", (client_id,)).fetchall()
+            mails = db.execute("SELECT kind, sent_at FROM client_mails WHERE client_id=? ORDER BY sent_at DESC LIMIT 400", (client_id,)).fetchall()
+            tt_l = state.tiktok_launches.list(client_id)
+            meta_l = db.execute("SELECT data, created_at FROM ad_launches WHERE client_id=?", (client_id,)).fetchall()
+            logged = state.activity.recent(client_id, 100)
+            bad = (state.ads_cache.get(("ttgroups", client_id)) or (0, []))
+            bal_mail = db.execute("SELECT sent_at FROM client_mails WHERE client_id=? AND kind='tt_balance' ORDER BY sent_at DESC LIMIT 1",
+                                  (client_id,)).fetchone()
+        grp: dict = {}
+        for at, status, reason, eid in tt:                              # sales sent to TikTok, one line per day and outcome
+            if "refund" in str(eid) and status != "refunded":
+                continue
+            kind = "accepted" if status == "accepted" else "refunded" if status == "refunded" else "rejected"
+            g = grp.setdefault((day(at), kind), {"n": 0, "at": at, "why": {}})
+            g["n"] += 1; g["at"] = max(g["at"], at)
+            if reason:
+                g["why"][reason] = g["why"].get(reason, 0) + 1
+        for (d, kind), g in grp.items():
+            if kind == "accepted":
+                items.append({"at": g["at"], "kind": "sent", "text": f"Sent {plural(g['n'], 'paid order')} to TikTok. TikTok accepted all of them."})
+            elif kind == "refunded":
+                items.append({"at": g["at"], "kind": "kept", "text": f"Kept {plural(g['n'], 'refunded order')} out of TikTok, so your ads don't learn from sales that were returned."})
+            else:
+                why = max(g["why"], key=g["why"].get) if g["why"] else ""
+                items.append({"at": g["at"], "kind": "problem", "text": f"TikTok did not accept {plural(g['n'], 'paid order')}" + (f": {why[:140]}" if why else ".")})
+        for at, purchases, received, err in meta:
+            n = int(purchases or 0)
+            if not n:
+                continue
+            ok = not err and (received or 0) > 0
+            items.append({"at": at, "kind": "sent" if ok else "problem",
+                          "text": f"Sent {plural(n, 'paid order')} to Meta. Meta accepted them." if ok else f"Meta did not accept {plural(n, 'paid order')}: {str(err or 'no reason given')[:140]}"})
+        for l in tt_l:
+            items.append({"at": l.get("created_at") or 0, "kind": "built", "text": f"Built and published the TikTok campaign \"{l.get('name') or l['campaign_id']}\"."})
+        for data, created in meta_l:
+            try:
+                nm = json.loads(data or "{}").get("name") or ""
+                at = int(datetime.fromisoformat(str(created)).replace(tzinfo=timezone.utc).timestamp())
+            except (ValueError, TypeError):
+                continue
+            items.append({"at": at, "kind": "built", "text": f"Built and published the Meta campaign \"{nm}\"." if nm else "Built and published a Meta campaign."})
+        mgrp: dict = {}
+        for kind, at in mails:                                          # emails sent to the client, one line per kind and day
+            if kind in INTERNAL_MAILS or kind not in activity.EMAIL_TEXT:
+                continue
+            g = mgrp.setdefault((day(at), kind), {"n": 0, "at": at})
+            g["n"] += 1; g["at"] = max(g["at"], at)
+        for (d, kind), g in mgrp.items():
+            what = activity.EMAIL_TEXT[kind]
+            items.append({"at": g["at"], "kind": "email", "text": f"Emailed you: {what}" + (f" ({g['n']} emails)." if g["n"] > 1 else ".")})
+        for x in logged:
+            items.append({"at": x["at"], "kind": "problem" if x["kind"] in ("tt_problem", "tt_campaign") else "kept", "text": x["text"]})
+        items.sort(key=lambda x: -x["at"])
+        counts = {
+            "tiktok_accepted": sum(g["n"] for (d, k), g in grp.items() if k == "accepted"),
+            "meta_accepted": int(sum((r[1] or 0) for r in meta if not r[3] and (r[2] or 0) > 0)),
+            "campaigns": len(tt_l) + len(meta_l),
+            "emails": sum(g["n"] for g in mgrp.values()),
+            "kept_out": sum(g["n"] for (d, k), g in grp.items() if k == "refunded") + sum(1 for x in logged if x["kind"] == "merge"),
+        }
+        attention = []
+        checked_at, problems = bad
+        if checked_at and time.time() - checked_at < 3600:
+            for b in problems:
+                a = {"text": f"TikTok shows \"{b['adgroup']}\" ({b['campaign']}) as {b['text']}.", "billing": b["billing"], "campaign": b["campaign"],
+                     "checked_at": int(checked_at)}
+                if b["billing"] and bal_mail and bal_mail[0] >= time.time() - 86400:
+                    a["emailed_at"] = bal_mail[0]
+                attention.append(a)
+        return {"items": items[:60], "counts": counts, "attention": attention, "now": int(time.time())}
+
     @flask.get("/impact/<client_id>")
     def impact_view(client_id):
         """ProAds Impact: what Meta says, what ProAds sent, what changed (before vs after ProAds started)."""
@@ -3297,16 +3391,15 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
     tt_watch_seen: dict = {}
 
     def tiktok_watch_all() -> None:
-        """TikTok alert emails (low balance, learning off / on / done): each connected ad account checked once an hour."""
-        if not mailer.available():
-            return
+        """TikTok alert emails (low balance, learning off / on / done): each connected ad account checked every 15 minutes.
+        What ProAds sees is recorded for the Home feed even when email is not set up."""
         with state.lock:
             installed = state.client_mails.installed_at("tt_watch")
             ids = state.tiktok_ads.all()
         now = time.time()
         for cid in ids:
             try:
-                if is_admin(cid) or not state.known(cid) or now - tt_watch_seen.get(cid, 0) < 3600:
+                if is_admin(cid) or not state.known(cid) or now - tt_watch_seen.get(cid, 0) < 900:
                     continue
                 tt_watch_seen[cid] = now
                 with state.lock:
@@ -3319,6 +3412,14 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                         "SELECT COUNT(*) FROM tiktok_delivered WHERE client_id=? AND status='accepted' AND event_id NOT LIKE '%refund%'"
                         " AND sent_at>=?", (cid, int(now - 7 * 86400))).fetchone()[0]
                 today = digest.local_day(state.config(cid).get("timezone") or "Asia/Dubai")[0].isoformat()
+                bad = ads_watch.problems(groups)
+                with state.lock:
+                    state.ads_cache[("ttgroups", cid)] = (now, bad)
+                    for b in bad:                         # one line per ad group, per kind of problem, per day
+                        state.activity.log(cid, "tt_problem", f"TikTok shows the ad group \"{b['adgroup']}\" ({b['campaign']}) as {b['text']}.",
+                                           f"{b['id']}:{b['text']}:{today}")
+                if not mailer.available():
+                    continue
                 done = set()
                 for kind, ref, data in ads_watch.due(groups, accepted, installed, today):
                     if kind in done:                      # one email per kind per check; the other ad groups are marked too
@@ -4677,6 +4778,9 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                     continue
                 state.tiktok_launches.set_status(client_id, cid_, now)
                 changed[cid_] = now
+                nm = (state.tiktok_launches.get(client_id, cid_) or {}).get("name") or cid_
+                state.activity.log(client_id, "tt_campaign", f"ProAds saw your TikTok campaign \"{nm}\" " +
+                                   ("deleted in TikTok." if now == "REMOVED" else "switched off in TikTok."), f"{cid_}:{now}:{int(time.time() // 3600)}")
         if changed:
             log.info("TikTok campaign status for %s updated: %s", client_id, changed)
             state.drop_ad_caches(client_id)

@@ -1,0 +1,124 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from paysignal import ads_watch
+from paysignal.models import Payment
+from paysignal.server import create_app
+
+KEY = "act-test-key-0123456789"
+H = {"X-API-Key": KEY}
+
+
+@pytest.fixture
+def st(tmp_path):
+    a = create_app({"shop": {"api_key": KEY, "name": "Bynawi", "currency": "AED"}}, str(tmp_path / "t.db"), start_worker=False)
+    return a, a.extensions["paysignal"]
+
+
+def test_only_statuses_proads_can_word_are_reported():
+    g = lambda s: {"id": "1", "name": "AG", "campaign": "C", "status": s}
+    low = ads_watch.problems([g("ADGROUP_STATUS_BALANCE_EXCEED")])
+    assert low[0]["billing"] is True and "balance" in low[0]["text"]
+    assert ads_watch.problems([g("ADGROUP_STATUS_DELIVERY_OK"), g("ADGROUP_STATUS_SOMETHING_NEW")]) == []     # normal or unknown: nothing shown
+    assert ads_watch.problems([g("ADGROUP_STATUS_BUDGET_EXCEED")])[0]["billing"] is False
+
+
+def test_feed_lists_recorded_facts_and_counts_them(st):
+    app, s = st
+    c = app.test_client()
+    now = datetime.now(timezone.utc)
+    s.ingest("shop", [Payment(client_id="shop", source="stripe", external_id="ch_1", kind="purchase", amount=965.0, currency="AED", occurred_at=now, email="a@b.com"),
+                      Payment(client_id="shop", source="shopify", external_id="77", kind="purchase", amount=965.0, currency="AED", occurred_at=now, email="a@b.com")])
+    s.tiktok.db.execute("INSERT INTO tiktok_delivered (client_id, pixel_code, event_id, sent_at, status, reason) VALUES ('shop','px','e1',?, 'accepted', NULL)", (int(now.timestamp()),))
+    s.tiktok.db.execute("INSERT INTO tiktok_delivered (client_id, pixel_code, event_id, sent_at, status, reason) VALUES ('shop','px','e2',?, 'refunded', 'refunded before it was sent')", (int(now.timestamp()),))
+    s.tiktok.db.execute("INSERT INTO tiktok_delivered (client_id, pixel_code, event_id, sent_at, status, reason) VALUES ('shop','px','e3',?, 'rejected', 'bad pixel')", (int(now.timestamp()),))
+    s.client_mails.mark("shop", "tt_balance", "2026-11-28")
+    s.client_mails.mark("shop", "installed", "x")                     # internal marker: never shown
+    s.tiktok_launches.add("shop", {"campaign_id": "c1", "name": "Perfume", "status": "ACTIVE"})
+    s.store.db.commit()
+    r = c.get("/activity/shop", headers=H).json
+    texts = [i["text"] for i in r["items"]]
+    assert any("Sent 1 paid order to TikTok" in t for t in texts)
+    assert any("Kept 1 refunded order out of TikTok" in t for t in texts)
+    assert any("TikTok did not accept 1 paid order: bad pixel" in t for t in texts)
+    assert any("Emailed you: TikTok stopped delivering because the ad account balance ran out" in t for t in texts)
+    assert any("Built and published the TikTok campaign \"Perfume\"" in t for t in texts)
+    assert any("Counted one sale once" in t for t in texts)
+    assert not any("installed" in t for t in texts)
+    assert r["counts"] == {"tiktok_accepted": 1, "meta_accepted": 0, "campaigns": 1, "emails": 1, "kept_out": 2}
+
+
+def test_billing_stop_shows_as_attention_with_the_email_time(st):
+    import time
+    app, s = st
+    c = app.test_client()
+    assert c.get("/activity/shop", headers=H).json["attention"] == []
+    bad = ads_watch.problems([{"id": "9", "name": "AG1", "campaign": "Perfume", "status": "ADGROUP_STATUS_BALANCE_EXCEED"}])
+    s.ads_cache[("ttgroups", "shop")] = (time.time(), bad)
+    a = c.get("/activity/shop", headers=H).json["attention"]
+    assert a[0]["billing"] and "balance" in a[0]["text"] and "emailed_at" not in a[0]
+    s.client_mails.mark("shop", "tt_balance", "2026-11-28")
+    assert "emailed_at" in c.get("/activity/shop", headers=H).json["attention"][0]
+    s.ads_cache[("ttgroups", "shop")] = (time.time() - 7200, bad)                    # last check too old: not claimed
+    assert c.get("/activity/shop", headers=H).json["attention"] == []
+
+
+def _connected(tmp_path, monkeypatch, status):
+    import sys
+    sys.path.insert(0, "tests")
+    import test_tiktok_api as T
+    from urllib.parse import parse_qs, urlparse
+    monkeypatch.setenv("PROADS_SECRET_KEY", "k" * 44)
+    monkeypatch.setenv("TIKTOK_APP_ID", "7708410175098454037")
+    monkeypatch.setenv("TIKTOK_APP_SECRET", "s3cret")
+
+    class Fake(T.FakeTikTok):
+        def get(self, url, params=None, headers=None, timeout=None):
+            if "adgroup/get" in url:
+                return T.R({"code": 0, "data": {"page_info": {"page": 1, "total_page": 1}, "list": [
+                    {"adgroup_id": "88", "adgroup_name": "AG1", "campaign_name": "Perfume", "operation_status": "ENABLE",
+                     "secondary_status": status, "skip_learning_phase": False, "create_time": "2026-11-01 10:00:00"}]}})
+            return super().get(url, params, headers, timeout)
+    a = create_app({"shop": {"api_key": KEY, "name": "Bynawi", "currency": "AED", "email": "client@example.com"}}, str(tmp_path / "w.db"), start_worker=False)
+    s = a.extensions["paysignal"]
+    s.tiktok_api_http = Fake()
+    c = a.test_client()
+    url = c.post("/tiktok/connect/shop", headers=H).json["url"]
+    q = parse_qs(urlparse(url).query)
+    c.get("/tiktok/callback", query_string={"auth_code": "good", "state": q["state"][0]})
+    c.post("/tiktok/shop/advertiser", json={"advertiser_id": "7651683849232695297"}, headers=H)
+    return a, s, c
+
+
+def test_watcher_records_a_billing_stop_even_without_email_set_up(tmp_path, monkeypatch):
+    a, s, c = _connected(tmp_path, monkeypatch, "ADGROUP_STATUS_BALANCE_EXCEED")
+    s.tiktok_watch_all()
+    feed = c.get("/activity/shop", headers=H).json
+    assert feed["attention"] and feed["attention"][0]["billing"]
+    assert any("TikTok shows the ad group \"AG1\" (Perfume) as stopped: the TikTok ad account balance ran out" in i["text"] for i in feed["items"])
+    s.tiktok_watch_all()                                             # seeing it again does not repeat the line
+    assert sum("AG1" in i["text"] for i in c.get("/activity/shop", headers=H).json["items"]) == 1
+
+
+def test_watcher_emails_the_client_and_the_feed_shows_it(tmp_path, monkeypatch):
+    from paysignal import mailer
+    sent = []
+    monkeypatch.setattr(mailer, "available", lambda: True)
+    monkeypatch.setattr(mailer, "send_checked", lambda to, subject, text, html=None: (sent.append((to, subject)) or (True, "")))
+    a, s, c = _connected(tmp_path, monkeypatch, "ADGROUP_STATUS_BALANCE_EXCEED")
+    s.tiktok_watch_all()
+    import time as _t
+    deadline = _t.time() + 3
+    while not any("balance" in x[1].lower() or "stopped" in x[1].lower() or "tiktok" in x[1].lower() for x in sent) and _t.time() < deadline:
+        _t.sleep(0.05)
+    assert any(to == "client@example.com" for to, _ in sent), sent
+    feed = c.get("/activity/shop", headers=H).json
+    assert any("Emailed you: TikTok stopped delivering" in i["text"] for i in feed["items"])
+    assert "emailed_at" in feed["attention"][0]
+
+
+def test_normal_delivery_shows_nothing(tmp_path, monkeypatch):
+    a, s, c = _connected(tmp_path, monkeypatch, "ADGROUP_STATUS_DELIVERY_OK")
+    s.tiktok_watch_all()
+    assert c.get("/activity/shop", headers=H).json["attention"] == []
