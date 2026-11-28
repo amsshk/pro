@@ -4254,11 +4254,11 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
         { label: "Spent", value: t.spend, fmt: fmt.format(Math.round(t.spend)), sub: cur },
         { label: "Views", value: t.impressions, fmt: fmt.format(t.impressions) },
         { label: "Clicked", value: t.clicks, fmt: fmt.format(t.clicks) },
-        { label: "TikTok says", value: t.results, fmt: fmt.format(t.results), sub: "purchases" },
+        { label: "TikTok says", value: t.results, fmt: r.purchases_known === false ? "n/a" : fmt.format(t.results), sub: "purchases" },
         { label: "Really paid", value: tr.orders, fmt: fmt.format(tr.orders || 0), sub: "verified orders", tone: tr.orders ? "win" : null },
         { label: "Money kept", value: tr.revenue, fmt: fmt.format(Math.round(tr.revenue || 0)), sub: tr.currency, tone: tr.revenue > 0 ? "win" : null }];
       const truth = h("div", { class: "truth" },
-        h("div", { class: "side" }, h("span", { class: "sub", style: "font-size:13px" }, "TikTok says"), h("span", { class: "big" }, fmt.format(t.results)), h("span", { class: "sub", style: "font-size:13px" }, "purchases")),
+        h("div", { class: "side" }, h("span", { class: "sub", style: "font-size:13px" }, "TikTok says"), h("span", { class: "big" }, r.purchases_known === false ? "n/a" : fmt.format(t.results)), h("span", { class: "sub", style: "font-size:13px" }, "purchases")),
         h("div", { class: "vs" }, "vs"),
         h("div", { class: "side" }, h("span", { class: "sub", style: "font-size:13px" }, "ProAds confirmed"),
           h("span", { class: "big", style: "color:#15803D" }, fmt.format(tr.orders || 0)),
@@ -4281,7 +4281,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
           h("span", { style: "min-width:0;overflow-wrap:anywhere" }, c.name),
           h("span", { style: "display:flex;gap:8px;align-items:center" }, h("span", { class: "small" }, fmt.format(Math.round(c.spend)) + " " + cur + " · " + fmt.format(c.impressions || 0) + " impressions · " + fmt.format(c.clicks || 0) + " clicks · " + fmt.format(c.results) + " payments (TikTok pixel)"),
             h("span", { class: "badge " + (c.on ? "b-measured" : "b-neutral") }, c.on ? (STATUS[c.status] || "Active") : "Off"))))) : null;
-      box.replaceChildren(head, kpis, river(stages), truth, verdict, ...(campList ? [campList] : []),
+      box.replaceChildren(head, kpis, ...(campList ? [campList] : []),      // TikTok-says vs ProAds-confirmed lives in block 2 of Home, once
         h("div", { style: "display:flex;flex-direction:column;gap:6px" }, h("b", { style: "font-size:14px" }, "Purchases per day (TikTok)"), barsByDay(r.dates, r.series.results, r.series.spend, cur)),
         h("div", { class: "row", style: "gap:24px" },
           list("Where they're coming from", r.countries, (x) => flag(x.name) + "  " + countryName(x.name)),
@@ -4533,15 +4533,15 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       h("div", { class: "dlpop" }, dlBtn("pdf", "PDF report"), dlBtn("xlsx", "Excel (.xlsx)"), dlBtn("csv", "CSV (orders)")));
     root.replaceChildren(layout(here, [
       h("header", { class: "between homehead", style: "align-items:flex-end;flex-wrap:wrap;gap:12px" },
-        h("div", {}, h("h1", {}, "Home"), h("p", { class: "sub" }, "Sales compared with the previous period")),
+        h("div", {}, h("h1", {}, "Home"), h("p", { class: "sub" }, "How your ads did, for the days you pick")),
         h("div", { class: "homectl", style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%" }, periods, download)),
       body]));
-    let d, res = null, al = null;
-    try { [d, res, al] = await Promise.all([api("/dashboard/" + cid() + "?period=" + encodeURIComponent(homePeriod)),
-                                       api("/proads-results/" + cid()).catch(() => null), api("/alerts/" + cid()).catch(() => null)]); }
+    let d, al = null;
+    try { [d, al] = await Promise.all([api("/dashboard/" + cid() + "?period=" + encodeURIComponent(homePeriod)), api("/alerts/" + cid()).catch(() => null)]); }
     catch (e) { if (e.message !== "signed out") body.replaceChildren(errorCard(e.message)); return; }
     const cur = d.currency;
-    const hero = d.mode !== "proads" && res && !res.error ? resultsHero(res, status ? status.name : session.client) : null;
+    const sentHost = h("div", {});
+    const hero = d.mode !== "proads" ? homeAnswers(homePeriod, sentHost) : null;
     const alertsBox = al && al.alerts && al.alerts.length ? h("div", { style: "display:flex;flex-direction:column;gap:8px" }, al.alerts.map((a) =>
       h("div", { class: "result err", role: "alert" }, h("span", {}, h("b", {}, a.text + " "), a.fix)))) : null;
     const doneN = (d.setup || []).filter((x) => x.done).length;
@@ -4627,13 +4627,17 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       h("span", {}, h("b", {}, "Money leaks: "), (lk.measured_per_month ? "about " + fmt.format(Math.round(lk.measured_per_month)) + " " + lk.currency + " a month measured" : "")
         + (lk.at_stake_per_month ? (lk.measured_per_month ? ", " : "") + "up to " + fmt.format(Math.round(lk.at_stake_per_month)) + " " + lk.currency + " more at stake" : "")
         + ". Biggest: " + lk.leaks[0].title + "."), h("span", { class: "ok" }, "See all →")) : null;
-    body.replaceChildren(
-      ...[adsBanner(d.ads_access), hero].filter(Boolean),
-      h("h2", { style: "font-size:20px;margin:8px 0 -8px" }, "Sales"), strip, adsBox,
-      h("section", { class: "card", "aria-label": "Chart" },
-        h("div", { class: "between" }, h("h2", {}, label + " over time"),
-          h("div", { style: "display:flex;gap:14px" }, h("span", { class: "key" }, h("i"), "This period"), h("span", { class: "key" }, h("i", { class: "prev" }), "Previous period"))),
-        chartHost, extra));
+    const more = h("details", { class: "morebox" },
+      h("summary", { style: "cursor:pointer;font-weight:600;font-size:16px;padding:12px 0" }, "More details: sales over time, ad platform breakdowns"),
+      h("div", { style: "display:flex;flex-direction:column;gap:24px;margin-top:8px" },
+        h("h2", { style: "font-size:20px;margin:8px 0 -8px" }, "Sales (all channels)"), strip,
+        h("section", { class: "card", "aria-label": "Chart" },
+          h("div", { class: "between" }, h("h2", {}, label + " over time"),
+            h("div", { style: "display:flex;gap:14px" }, h("span", { class: "key" }, h("i"), "This period"), h("span", { class: "key" }, h("i", { class: "prev" }), "Previous period"))),
+          chartHost, extra),
+        adsBox, sentHost));
+    body.replaceChildren(...[adsBanner(d.ads_access), hero].filter(Boolean), more);
+    more.addEventListener("toggle", () => { if (more.open) draw(); });          // the chart is measured when it becomes visible
     draw();
     let lastW = chartHost.clientWidth, timer = null;
     const onResize = () => {
@@ -4643,6 +4647,98 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     window.addEventListener("resize", onResize);
     // keep the chart title in sync with the chosen metric
     strip.addEventListener("click", () => { const t = body.querySelector("section[aria-label=Chart] h2"); if (t) t.textContent = (M[homeMetric] || M.sales).label + " over time"; });
+  }
+
+  // ---------- Home: three plain questions, all for the same days ----------
+  const TT_STATUS = { CAMPAIGN_STATUS_ENABLE: "Active", CAMPAIGN_STATUS_DISABLE: "Off", CAMPAIGN_STATUS_DELETE: "Deleted",
+    CAMPAIGN_STATUS_BUDGET_EXCEED: "Budget used up", CAMPAIGN_STATUS_ADVERTISER_AUDIT: "In review", CAMPAIGN_STATUS_ADVERTISER_AUDIT_DENY: "Account not approved",
+    CAMPAIGN_STATUS_ADVERTISER_ACCOUNT_INVALID: "Account problem", ENABLE: "Active", DISABLE: "Off" };
+  function homeAnswers(period, sentHost) {
+    const wrap = h("div", { style: "display:flex;flex-direction:column;gap:24px" }, h("section", { class: "card" }, loading("Reading your ads…")));
+    (async () => {
+      const ta = status && status.connections && status.connections.tiktok_ads;
+      const ttOn = !!(ta && ta.connected && ta.advertiser_id);
+      const q = "?period=" + encodeURIComponent(period);
+      const [res, tt, mt] = await Promise.all([
+        api("/proads-results/" + cid() + q).catch(() => null),
+        ttOn ? api("/ads/" + cid() + "/tiktok" + q).catch(() => null) : null,
+        api("/ads/" + cid() + q).catch(() => null)]);
+      const cur = (res && res.currency) || (tt && tt.currency) || "AED", m = (v) => fmt.format(Math.round(v)) + " " + cur;
+      const ttOk = !!(tt && !tt.error && tt.totals), mtOk = !!(mt && !mt.error && mt.has_campaigns && mt.totals);
+      const spend = (ttOk ? tt.totals.spend : 0) + (mtOk ? mt.totals.spend : 0), spendKnown = ttOk || mtOk;
+      const dl = (x) => new Date(x + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+      const w = res && res.window;
+      const span = w ? (w.start === w.end ? dl(w.end) : dl(w.start) + " – " + dl(w.end)) : "";
+      const chip = () => span ? h("span", { class: "badge b-neutral" }, span) : null;      // a new element each time: one node can sit in only one card
+      const kpi = (a, b, note) => h("div", {}, h("span", {}, a), h("b", {}, b), note ? h("span", { style: "font-size:11px" }, note) : null);
+      const orders = res ? res.orders : 0, money = res ? res.money : 0;
+      const by = res && res.orders ? [res.orders_by.tiktok ? res.orders_by.tiktok + " from TikTok" : null, res.orders_by.meta ? res.orders_by.meta + " from Meta" : null].filter(Boolean).join(" · ") : "";
+      const noAds = !spendKnown && !(res && res.campaigns);
+      const verdict = noAds ? "No ads yet. Build a campaign and this page shows what it earned."
+        : spend > 0 && orders > 0 ? "Every 1 " + cur + " spent brought back " + (money / spend).toFixed(2) + " " + cur + ", and each paid order cost " + m(spend / orders) + "."
+        : spend > 0 ? "No paid order could be tied to your ads in these days yet. Orders only count when ProAds can see which ad the buyer clicked."
+        : "No ad spend in these days.";
+      const blockA = h("section", { class: "card hero", "aria-labelledby": "ans1" },
+        h("div", { class: "between" }, h("h2", { id: "ans1", style: "font-size:20px;margin:0" }, "1 · What did my ads get me?"), chip()),
+        noAds ? null : h("div", { class: "adkpis" },
+          kpi("Spent on ads", spendKnown ? m(spend) : "–", ttOk && mtOk ? "TikTok + Meta" : ttOk ? "TikTok" : mtOk ? "Meta" : "ad account not connected"),
+          kpi("Paid orders from ads", fmt.format(orders), by || null),
+          kpi("Money from those orders", m(money), "after refunds"),
+          kpi("Back per 1 " + cur + " spent", spend > 0 && money > 0 ? (money / spend).toFixed(2) + " " + cur : "–")),
+        h("p", { style: "margin:0;font-size:16px;font-weight:600" }, verdict),
+        noAds ? h("a", { class: "btn btn-primary", href: "#/assistant", style: "align-self:flex-start" }, "Build a campaign") : null,
+        h("span", { class: "sub", style: "font-size:12px" }, "Counts paid orders ProAds could tie to an ad click, refunds taken off. All your sales are under More details."));
+
+      let blockB = null;
+      if (ttOk) {
+        const t = tt.totals, tr = tt.truth || {}, tracked = tr.tracked || 0;
+        const said = tt.purchases_known === false ? null : t.results;
+        const reading = t.spend === 0 ? "No TikTok spend in these days."
+          : said === null ? "TikTok did not report purchases for these days. ProAds tied " + tracked + " paid order" + (tracked === 1 ? "" : "s") + " to a TikTok ad click."
+          : said === tracked ? "TikTok and ProAds agree."
+          : said > tracked ? "TikTok counts more than ProAds could tie to a TikTok click. TikTok also credits people who saw or clicked an ad earlier and then bought another way, for example through a Google ad. Judge TikTok by the paid orders ProAds confirms."
+          : "ProAds tied more paid orders to TikTok than TikTok counted. Check that the TikTok pixel fires on your checkout.";
+        blockB = h("section", { class: "card", "aria-labelledby": "ans2" },
+          h("div", { class: "between" }, h("h2", { id: "ans2", style: "font-size:20px;margin:0" }, "2 · Is TikTok telling the truth?"), chip()),
+          h("div", { class: "truth" },
+            h("div", { class: "side" }, h("span", { class: "sub", style: "font-size:13px" }, "TikTok says"), h("span", { class: "big" }, said === null ? "n/a" : fmt.format(said)),
+              h("span", { class: "sub", style: "font-size:13px" }, "payments counted by the pixel on your website")),
+            h("div", { class: "vs" }, "vs"),
+            h("div", { class: "side" }, h("span", { class: "sub", style: "font-size:13px" }, "ProAds confirmed"), h("span", { class: "big", style: "color:#15803D" }, fmt.format(tracked)),
+              h("span", { class: "sub", style: "font-size:13px" }, "paid orders tied to a TikTok ad click (" + fmt.format(tr.orders || 0) + " paid orders from all channels in these days)"))),
+          h("p", { style: "margin:0;font-size:14px" }, reading),
+          h("div", { class: "adkpis" },
+            kpi("TikTok spend", m(t.spend)),
+            kpi("Cost per purchase, TikTok's count", said ? m(t.spend / said) : "–"),
+            kpi("Cost per paid order, ProAds' count", tracked ? m(t.spend / tracked) : "–")));
+      }
+
+      const rows = [];
+      if (ttOk) (tt.campaigns || []).filter((c) => c.on || c.spend > 0).forEach((c) => rows.push({ name: c.name, on: !!c.on, label: c.on ? (TT_STATUS[c.status] || "Active") : "Off",
+        detail: "TikTok · " + m(c.spend) + " · " + fmt.format(c.clicks || 0) + " clicks" }));
+      ((res && res.campaign_list) || []).filter((c) => c.platform === "Meta").forEach((c) => rows.push({ name: c.name, on: c.status === "ACTIVE", label: campState(c.status), detail: "Meta" }));
+      rows.sort((a, b) => (b.on ? 1 : 0) - (a.on ? 1 : 0));
+      const running = rows.filter((r) => r.on).length;
+      const blockC = h("section", { class: "card", "aria-labelledby": "ans3" },
+        h("div", { class: "between" }, h("h2", { id: "ans3", style: "font-size:20px;margin:0" }, "3 · What is running now?"),
+          h("span", { class: "badge " + (running ? "b-measured" : "b-neutral") }, running + " on")),
+        rows.length ? rows.map((r) => h("div", { class: "between", style: "gap:10px;font-size:14px;flex-wrap:wrap" },
+          h("span", { style: "min-width:0;overflow-wrap:anywhere" }, h("b", {}, r.name), h("span", { class: "small" }, "  " + r.detail)),
+          h("span", { class: "badge " + (r.on ? "b-measured" : "b-neutral") }, r.label)))
+          : h("p", { class: "sub", style: "margin:0" }, "No campaigns yet."),
+        h("a", { href: "#/assistant", style: "font-size:13px;align-self:flex-start" }, rows.length ? "Manage campaigns" : "Build a campaign"));
+      wrap.replaceChildren(...[blockA, blockB, blockC].filter(Boolean));
+
+      if (sentHost && res && (res.meta_sent_total || res.tiktok_sent_total || res.buyers)) {
+        const pair = (sent, ok) => sent ? fmt.format(sent) + " sent · " + fmt.format(ok) + " accepted" : null;
+        const bg = [["Meta (Conversions API)", pair(res.meta_sent_total, res.sent_meta)], ["TikTok (Events API)", pair(res.tiktok_sent_total, res.sent_tiktok)],
+          ["Buyers in your audience list", res.buyers ? fmt.format(res.buyers) : null]].filter(([, v]) => v);
+        sentHost.replaceChildren(h("section", { class: "card" }, h("div", { class: "between" }, h("h2", {}, "Paid orders ProAds sent to your ad platforms"), chip()),
+          h("div", { class: "bggrid" }, bg.map(([t2, v]) => h("div", {}, h("span", { style: "font-weight:600" }, t2), h("b", { style: "font-size:18px;display:block" }, v)))),
+          h("span", { class: "sub", style: "font-size:12px" }, "This is the work ProAds does in the background so your ads learn who really pays.")));
+      }
+    })();
+    return wrap;
   }
 
   // ---------- Home: ProAds results first, then the sales details ----------

@@ -61,3 +61,23 @@ def test_new_sale_clears_every_cached_screen_for_that_business(tmp_path):
     st.ingest("shop", [mk("stripe", "ch_9")])
     assert ("results", "shop") not in st.ads_cache and ("shop", "tt", "30") not in st.ads_cache
     assert ("engines", "other") in st.ads_cache                    # another business is left alone
+
+
+def test_home_results_follow_the_period_picked(tmp_path):
+    from datetime import timedelta
+    a = create_app({"shop": {"api_key": "k" * 24, "name": "S", "currency": "AED"}}, str(tmp_path / "p.db"), start_worker=False)
+    st = a.extensions["paysignal"]
+    now = datetime.now(timezone.utc)
+    old = Payment(client_id="shop", source="shopify", external_id="1", kind="purchase", amount=500.0, currency="AED",
+                  occurred_at=now - timedelta(days=20), email="o@b.com", ttclid="E.C.old")
+    new = Payment(client_id="shop", source="shopify", external_id="2", kind="purchase", amount=965.0, currency="AED",
+                  occurred_at=now - timedelta(hours=3), email="n@b.com", ttclid="E.C.new")
+    st.ingest("shop", [old, new])
+    c = a.test_client()
+    H = {"X-API-Key": "k" * 24}
+    week = c.get("/proads-results/shop?period=7", headers=H).json
+    month = c.get("/proads-results/shop?period=30", headers=H).json
+    assert week["orders"] == 1 and week["money"] == 965.0
+    assert month["orders"] == 2 and month["money"] == 1465.0
+    assert week["window"]["period"] == "7" and week["window"]["start"] < week["window"]["end"]
+    assert c.get("/proads-results/shop", headers=H).json["window"]["period"] == "all"

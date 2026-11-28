@@ -2512,13 +2512,20 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             sync_tiktok_status(client_id, force=fresh)           # what TikTok really shows (at most every 2 min); drops the cache if it changed
         except Exception:
             log.exception("TikTok status check failed for %s", client_id)
-        hit = state.ads_cache.get(("results", client_id))
+        period = request.args.get("period", "")
+        days_n = {"today": 1, "7": 7, "30": 30, "90": 90, "365": 365}.get(period)     # no period = everything since sign-up
+        ckey = ("results", client_id, period) if days_n else ("results", client_id)
+        hit = state.ads_cache.get(ckey)
         if hit and time.time() - hit[0] < 300 and not fresh:
             return hit[1]
         sync_launch_status(client_id, force=fresh)
         acct = state.accounts.get(client_id) or {}
         since = proads_results.parse_created(acct.get("created_at"))
         today = datetime.now(timezone.utc).date()
+        if days_n:                                       # the same days as the period picker on Home, never before sign-up
+            first = today - timedelta(days=days_n - 1)
+            first = max(since.date(), first) if since else first
+            since = datetime(first.year, first.month, first.day, tzinfo=timezone.utc)
         start = (since.date() if since else today - timedelta(days=89)).isoformat()
         with state.lock:
             eng = state.engine(client_id)
@@ -2568,6 +2575,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                                    {"meta": sent_meta, "tiktok": sent_tt}, n_buyers)
         out["currency"] = state.config(client_id).get("currency", "AED")
         out["meta_sent_total"], out["tiktok_sent_total"] = meta_tried, tt_tried
+        out["window"] = {"start": start, "end": today.isoformat(), "period": period if days_n else "all"}
         wk = int(time.time() - 7 * 86400)
         with state.lock:
             out["tiktok_7d"] = state.store.db.execute("SELECT COUNT(*) FROM tiktok_delivered WHERE client_id=? AND status='accepted'"
@@ -2602,7 +2610,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         if meta_tried:
             out["health"]["Meta"] = proads_results.health_score(out["meta_7d"], m_sent7,
                                                                 share(lambda p: p.email or p.phone or p.fbclid or p.fbc or p.fbp), None)
-        state.ads_cache[("results", client_id)] = (time.time(), out)
+        state.ads_cache[ckey] = (time.time(), out)
         return out
 
     @flask.get("/impact/<client_id>")
