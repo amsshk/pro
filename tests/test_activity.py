@@ -137,3 +137,13 @@ def test_tiktok_sales_lists_other_orders(st):
     pay(4)
     r = app.test_client().get("/tiktok/shop/sales?days=30", headers=H).get_json()
     assert r["total"]["orders"] == 1 and r["others"] == {"meta": 1, "google": 1, "unknown": 1}
+
+
+def test_owner_home_counts_the_events_proads_sent_for_itself(tmp_path):
+    a = create_app({"pro": {"api_key": KEY, "name": "ProAds", "currency": "AED", "admin": True}}, str(tmp_path / "t.db"), start_worker=False)
+    s = a.extensions["paysignal"]
+    ev = {"event_id": "proads:first:inv1", "event_name": "Purchase", "event_time": int(datetime.now(timezone.utc).timestamp()), "user_data": {}}
+    assert s.delivery.queued("proads", ev)
+    s.delivery.result("proads:first:inv1", {"status": 200, "body": {"events_received": 1, "fbtrace_id": "t"}})
+    r = a.test_client().get("/proads-results/pro", headers=H).get_json()
+    assert r["meta_sent_total"] == 1 and r["sent_meta"] == 1

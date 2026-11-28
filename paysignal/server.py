@@ -2616,6 +2616,13 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             except Exception:
                 n_buyers = None
             tt_link = state.tiktok_ads.get(client_id)
+            if is_admin(client_id):
+                # ProAds' own sales and sign-ups go to Meta and TikTok as the business "proads" (see emit_growth), not under this id
+                db_ = state.store.db
+                meta_tried, sent_meta = db_.execute("SELECT COUNT(*), COALESCE(SUM(CASE WHEN status='accepted' THEN 1 ELSE 0 END),0) FROM meta_delivery"
+                                                    " WHERE client_id='proads' AND name='Purchase' AND created_at>=?", (t0,)).fetchone()
+                tt_tried, sent_tt = db_.execute("SELECT COUNT(*), COALESCE(SUM(CASE WHEN status='accepted' THEN 1 ELSE 0 END),0) FROM tiktok_delivered"
+                                                " WHERE client_id='proads' AND event_id NOT LIKE '%refund%' AND sent_at>=?", (t0,)).fetchone()
         camps = [{"platform": "Meta", "id": l["campaign_id"], "name": l.get("name") or l["campaign_id"], "status": l["status"]} for l in meta_l]
         camps += [{"platform": "TikTok", "id": cid_, "name": (json.loads(d or "{}").get("name") or cid_), "status": st} for cid_, d, st in tt_rows]
         spend, known = {"spend": 0.0, "clicks": 0}, False
@@ -2628,6 +2635,8 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                 log.warning("ProAds results: TikTok campaigns for %s: %s", client_id, e)
         meta_ids = [c["id"] for c in camps if c["platform"] == "Meta"]
         s_ = state.ads_settings(client_id, is_admin(client_id)) if meta_ids else None
+        if meta_ids and not s_:
+            log.warning("ProAds results: no Meta ad account settings for %s, so Meta spend is not shown", client_id)
         for mid in meta_ids if s_ else []:
             try:
                 r = state.ads_http.get(f"https://graph.facebook.com/{meta_ads.settings()['version']}/{mid}/insights",
@@ -2638,8 +2647,10 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                     for x in body.get("data") or []:
                         spend["spend"] += float(x.get("spend") or 0); spend["clicks"] += int(float(x.get("clicks") or 0))
                     known = True
-            except Exception:
-                pass
+                else:
+                    log.warning("ProAds results: Meta spend for %s campaign %s not readable: %s", client_id, mid, str((body.get("error") or {}).get("message") or r.status_code)[:200])
+            except Exception as e:
+                log.warning("ProAds results: Meta spend for %s campaign %s failed: %s", client_id, mid, e)
         spend["known"] = known or not camps
         out = proads_results.build(purchases, lambda p: refunded.get(p.external_id, 0.0), since, camps, spend,
                                    {"meta": sent_meta, "tiktok": sent_tt}, n_buyers)
