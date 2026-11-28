@@ -4838,6 +4838,8 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             abort(429, f"Too many wrong keys. Try again in {wait // 60 + 1} minutes.")
         auth = request.headers.get("Authorization", "")
         key = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        # some apps reserve "Authorization": a custom header name or the key inside the address works too
+        key = key or (request.headers.get("X-ProAds-Key") or "").strip() or (request.view_args or {}).get("key", "")
         with state.lock:
             cid = state.ai_keys.client_for(key) if key else None
         if not cid:
@@ -4870,7 +4872,8 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         return ai_read(tool, request.args)
 
     @flask.route("/ai/mcp", methods=["POST", "GET", "DELETE"])
-    def ai_mcp():
+    @flask.route("/ai/mcp/<key>", methods=["POST", "GET", "DELETE"])
+    def ai_mcp(key=None):
         """A small MCP server (JSON-RPC over HTTP) with the same three read-only tools, for Claude and other MCP clients."""
         if request.method != "POST":
             return Response(status=405, headers={"Allow": "POST"})

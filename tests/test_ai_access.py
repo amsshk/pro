@@ -79,6 +79,10 @@ def test_openapi_for_chatgpt_and_mcp_for_claude(app):
     rpc = lambda m, p=None, i=1: c.post("/ai/mcp", json={"jsonrpc": "2.0", "id": i, "method": m, "params": p or {}}, headers=bearer(k))
     assert c.post("/ai/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).status_code == 401
     assert rpc("initialize", {"protocolVersion": "2025-03-26"}).json["result"]["serverInfo"]["name"] == "proads"
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    assert c.post("/ai/mcp", json=body, headers={"X-ProAds-Key": k}).status_code == 200      # apps that reserve "Authorization"
+    assert c.post("/ai/mcp/" + k, json=body).status_code == 200                              # apps with only an address field
+    assert c.post("/ai/mcp/wrong-key", json=body).status_code == 401
     tools = rpc("tools/list").json["result"]["tools"]
     assert {t["name"] for t in tools} == {"proads_overview", "tiktok_campaigns", "recent_orders"}
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
