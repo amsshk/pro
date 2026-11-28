@@ -2188,7 +2188,14 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       api("/tiktok/" + cid() + "/sales?days=30").then((r) => {
         const cur = r.currency || "AED";
         const m = (v) => cur + " " + fmt.format(Math.round(v));
-        if (!r.ads.length) { salesBox.replaceChildren(h("p", { class: "small", style: "margin:0" }, "No sales from TikTok ads in the last 30 days yet. Use the link above in your ads, and sales that come from them will show here, per ad.")); return; }
+        // TikTok's own count, labelled as TikTok's, next to the orders ProAds can prove
+        const ta2 = status && status.connections && status.connections.tiktok_ads;
+        const addTT = () => { if (ta2 && ta2.connected && ta2.advertiser_id) api("/ads/" + cid() + "/tiktok?period=30").then((tt) => {
+          if (!tt || tt.error || !tt.totals || tt.purchases_known === false || !salesBox.isConnected) return;
+          salesBox.appendChild(h("p", { class: "small", style: "margin:8px 0 0" }, h("b", {}, "TikTok itself reports " + fmt.format(tt.totals.results) + (tt.totals.results === 1 ? " purchase" : " purchases")),
+            " in these 30 days. That is TikTok's own count: it also matches buyers by the email and phone ProAds sends and can count people who saw the ad without clicking. ProAds shows above only the orders it can tie to an ad link."));
+        }).catch(() => {}); };
+        if (!r.ads.length) { salesBox.replaceChildren(h("p", { class: "small", style: "margin:0" }, "No sales from TikTok ads in the last 30 days yet. Use the link above in your ads, and sales that come from them will show here, per ad.")); addTT(); return; }
         salesBox.replaceChildren(
           h("p", { style: "margin:0 0 6px;font-size:14px" }, h("b", {}, fmt.format(r.total.orders) + " orders"), " from TikTok ads in the last 30 days · ", h("b", {}, m(r.total.kept)), " kept after refunds" +
             (r.total.refunded_orders ? " (" + fmt.format(r.total.refunded_orders) + " refunded)" : "")),
@@ -2198,6 +2205,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
               h("td", {}, fmt.format(a.customers)), h("td", {}, m(a.paid)), h("td", {}, h("b", {}, m(a.kept))), h("td", {}, fmt.format(a.refunded_orders))))))),
           ...((o) => (o.meta + o.google + o.unknown) ? [h("p", { class: "small", style: "margin:6px 0 0" }, "Other paid orders in these 30 days: " + [o.meta ? fmt.format(o.meta) + " from Meta ads" : null, o.google ? fmt.format(o.google) + " from Google ads" : null, o.unknown ? fmt.format(o.unknown) + " with no ad tag" : null].filter(Boolean).join(" · ") + ". An order with no ad tag may still have come from TikTok (for example from a link opened outside the ad), but ProAds can't prove it, so it isn't counted here.")] : [])(r.others || { meta: 0, google: 0, unknown: 0 }),
           ...(r.total.untagged ? [h("p", { class: "small", style: "margin:6px 0 0" }, fmt.format(r.total.untagged) + " came from TikTok without the ad tags (an ad without the link above): ProAds knows it was TikTok but not which ad.")] : []));
+        addTT();
       }).catch(() => salesBox.replaceChildren(h("p", { class: "small", style: "margin:0" }, "Couldn't load TikTok sales right now.")));
       // ---- TikTok ad account (ProAds' own approved TikTok app) ----
       const ta = (status.connections && status.connections.tiktok_ads) || { connected: false };
