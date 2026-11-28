@@ -2196,6 +2196,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
             h("thead", {}, h("tr", {}, ["Campaign", "Ad ID", "Orders", "Customers", "Paid", "Kept", "Refunded"].map((c) => h("th", {}, c)))),
             h("tbody", {}, r.ads.map((a) => h("tr", {}, h("td", {}, a.campaign), h("td", {}, a.ad_id || "—"), h("td", {}, fmt.format(a.orders)),
               h("td", {}, fmt.format(a.customers)), h("td", {}, m(a.paid)), h("td", {}, h("b", {}, m(a.kept))), h("td", {}, fmt.format(a.refunded_orders))))))),
+          ...((o) => (o.meta + o.google + o.unknown) ? [h("p", { class: "small", style: "margin:6px 0 0" }, "Other paid orders in these 30 days: " + [o.meta ? fmt.format(o.meta) + " from Meta ads" : null, o.google ? fmt.format(o.google) + " from Google ads" : null, o.unknown ? fmt.format(o.unknown) + " with no ad tag" : null].filter(Boolean).join(" · ") + ". An order with no ad tag may still have come from TikTok (for example from a link opened outside the ad), but ProAds can't prove it, so it isn't counted here.")] : [])(r.others || { meta: 0, google: 0, unknown: 0 }),
           ...(r.total.untagged ? [h("p", { class: "small", style: "margin:6px 0 0" }, fmt.format(r.total.untagged) + " came from TikTok without the ad tags (an ad without the link above): ProAds knows it was TikTok but not which ad.")] : []));
       }).catch(() => salesBox.replaceChildren(h("p", { class: "small", style: "margin:0" }, "Couldn't load TikTok sales right now.")));
       // ---- TikTok ad account (ProAds' own approved TikTok app) ----

@@ -949,6 +949,13 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         with state.lock:
             ps = state.store.purchases(client_id)
             res = tiktok.sales_by_ad(ps, lambda p: state.store.refunded_amount(client_id, p.external_id), since)
+        # the paid orders in the same days that carry no TikTok tag: said plainly, so nothing looks missing
+        oth = {"meta": 0, "google": 0, "unknown": 0}
+        for p_ in ps:
+            if p_.occurred_at < since or tiktok.from_tiktok(p_):
+                continue
+            oth["meta" if proads_results.from_ads(p_) == "meta" else "google" if getattr(p_, "gclid", None) else "unknown"] += 1
+        res["others"] = oth
         res["days"] = days
         res["currency"] = state.config(client_id).get("currency") or "AED"
         return res

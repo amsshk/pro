@@ -122,3 +122,18 @@ def test_normal_delivery_shows_nothing(tmp_path, monkeypatch):
     a, s, c = _connected(tmp_path, monkeypatch, "ADGROUP_STATUS_DELIVERY_OK")
     s.tiktok_watch_all()
     assert c.get("/activity/shop", headers=H).json["attention"] == []
+
+
+def test_tiktok_sales_lists_other_orders(st):
+    app, s = st
+    now = datetime.now(timezone.utc)
+    def pay(i, **kw):
+        base = dict(source="shopify", external_id=f"o{i}", client_id="shop", kind="purchase", amount=100.0, currency="AED", occurred_at=now - timedelta(days=1), email=f"b{i}@x.com")
+        base.update(kw)
+        s.store.add(Payment(**base))
+    pay(1, utm_source="tiktok", utm_medium="paid", utm_campaign="C", utm_content="9")
+    pay(2, fbclid="x")
+    pay(3, gclid="g")
+    pay(4)
+    r = app.test_client().get("/tiktok/shop/sales?days=30", headers=H).get_json()
+    assert r["total"]["orders"] == 1 and r["others"] == {"meta": 1, "google": 1, "unknown": 1}
