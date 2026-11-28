@@ -4813,19 +4813,19 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
 
     @flask.post("/ai-access/<client_id>")
     def ai_access_create(client_id):
-        """A new AI key, read only unless the business chooses "write". Shown once; only its hash is kept."""
+        """A new AI key, read only unless the business chooses full access. Shown once; only its hash is kept."""
         state.require_key(client_id)
         body = request.get_json(silent=True) or {}
         label = str(body.get("label") or "My AI")
-        scope = "write" if body.get("scope") == "write" else "read"
+        scope = "full" if body.get("scope") in ("full", "write") else "read"
         with state.lock:
             made = state.ai_keys.create(client_id, label, scope)
         if not made:
             abort(400, f"You already have {ai_access.MAX_ACTIVE} AI keys. Remove one first.")
         log.info("AI key %s (%s) created for %s", made[0], scope, client_id)
         return {"id": made[0], "key": made[1], "scope": scope,
-                "note": "Copy it now. It is shown only once. " + ("It can read your numbers and pause or resume the campaigns ProAds built for you. Nothing else."
-                                                                if scope == "write" else "It can only read your numbers.")}
+                "note": "Copy it now. It is shown only once. " + ("It can read your numbers, plan and publish campaigns (always created paused) and pause or resume them. Nothing else."
+                                                                if scope == "full" else "It can only read your numbers.")}
 
     @flask.post("/ai-access/<client_id>/<int:key_id>/revoke")
     def ai_access_revoke(client_id, key_id):
@@ -4872,43 +4872,103 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
 
     ai_writes: dict = {}
 
+    def ai_internal(cid: str, view, *a, body=None):
+        """Runs one of the app's own routes for this business, so its checks (payment, ownership, minimums) still apply."""
+        with flask.test_request_context(method="POST", json=body or {}):
+            g.ai_client = cid
+            out = view(*a)
+        return out.get_json() if hasattr(out, "get_json") else out
+
     def ai_write(tool: str, args: dict) -> tuple[dict, int]:
-        """The only things an AI key may change: pause or resume a campaign ProAds built for this business. It goes through the
-        same routes the app uses, so the payment rule and the real campaign-ownership check still apply. Nothing else is reachable."""
+        """The only things a full-access AI key may do: plan a campaign, publish it (always paused), pause or resume it. Nothing else
+        is reachable: not settings, billing, code, messages or customer details."""
         cid = ai_client()
         key = g.ai_key
-        if key["scope"] != "write":
-            return {"ok": False, "error": "This key can only read. Make a read-and-write key in ProAds under Connect your AI."}, 403
-        platform, campaign_id = str(args.get("platform") or ""), str(args.get("campaign_id") or "")
-        if platform not in ("tiktok", "meta") or not campaign_id:
-            return {"ok": False, "error": "Send platform (tiktok or meta) and campaign_id from proads_campaigns."}, 400
+        if key["scope"] != "full":
+            return {"ok": False, "error": "This key can only read. Make a full-access key in ProAds under Connect your AI."}, 403
         live = tool == "resume_campaign"
+        platform = str(args.get("platform") or "")
+        if tool in ("pause_campaign", "resume_campaign", "plan_campaign") and platform not in ("tiktok", "meta"):
+            return {"ok": False, "error": "Send platform: tiktok or meta."}, 400
         if live and args.get("confirm") is not True:
             return {"ok": False, "error": "Turning a campaign on spends money. Send confirm: true, and only when the person asked for it."}, 400
         now = time.time()
         recent = [t for t in ai_writes.get(cid, []) if now - t < 3600]
-        if len(recent) >= 20:
-            return {"ok": False, "error": "Too many changes in the last hour (20). Try again later."}, 429
-        view = campaign_tiktok_launch if platform == "tiktok" else campaign_launch
+        if len(recent) >= 20 or (tool == "plan_campaign" and len([t for t in ai_writes.get(cid + ":plan", []) if now - t < 3600]) >= 8):
+            return {"ok": False, "error": "Too many changes in the last hour. Try again later."}, 429
         from werkzeug.exceptions import HTTPException
+        where = lambda p_: "TikTok" if p_ == "tiktok" else "Meta"
         try:
-            with flask.test_request_context(method="POST", json={"action": "live" if live else "pause", "confirm": True}):
-                g.ai_client = cid
-                out = view(cid, campaign_id)
+            if tool in ("pause_campaign", "resume_campaign"):
+                campaign_id = str(args.get("campaign_id") or "")
+                if not campaign_id:
+                    return {"ok": False, "error": "Send campaign_id from proads_campaigns."}, 400
+                view = campaign_tiktok_launch if platform == "tiktok" else campaign_launch
+                out = ai_internal(cid, view, cid, campaign_id, body={"action": "live" if live else "pause", "confirm": True})
+                name = (out or {}).get("name") or campaign_id
+                res = {"ok": True, "platform": platform, "campaign_id": campaign_id, "name": name, "status": "ACTIVE" if live else "PAUSED"}
+                text, ref = f"{'turned on' if live else 'paused'} the {where(platform)} campaign \"{name}\".", campaign_id
+            elif tool == "plan_campaign":
+                try:
+                    budget = float(args.get("daily_budget"))
+                except (TypeError, ValueError):
+                    budget = 0
+                if budget <= 0:
+                    return {"ok": False, "error": "Send a positive daily_budget."}, 400
+                out = ai_internal(cid, campaign_endpoint, cid, body={"platform": platform, "daily_budget": budget, "goal": str(args.get("goal") or "")[:500], "notes": str(args.get("notes") or "")[:1000]})
+                plan = out.get("plan") or {}
+                res = {"ok": True, "draft_id": out.get("draft_id"), "platform": platform, "name": plan.get("name"), "can_publish": out.get("can_publish"),
+                       "placement": out.get("placement"),
+                       "ad_groups": [{"name": a_.get("name"), "ads": [x.get("headline") for x in a_.get("ads") or []]} for a_ in (plan.get("ad_sets") or [])][:10],
+                       "next": "Nothing was created or spent. Call publish_campaign with this draft_id to create it paused in the ad account."}
+                ai_writes[cid + ":plan"] = [t for t in ai_writes.get(cid + ":plan", []) if now - t < 3600] + [now]
+                text, ref = f"planned a {where(platform)} campaign \"{plan.get('name') or 'new campaign'}\" (not published).", str(out.get("draft_id"))
+            else:                                                       # publish_campaign
+                did = str(args.get("draft_id") or "")
+                with state.lock:
+                    draft = state.drafts.get(cid, did) if did else None
+                if not draft or not isinstance(draft.get("plan"), dict):
+                    return {"ok": False, "error": "Unknown draft_id. Call plan_campaign first."}, 404
+                platform, plan = draft.get("platform") or "meta", draft["plan"]
+                sug = (ai_internal(cid, media_suggest, cid, body={"plan": plan}) or {}).get("suggestions") or {}
+                need = {f"{i}-{j}" for i, s_ in enumerate([x for x in plan.get("ad_sets") or [] if x.get("ads")]) for j in range(len(s_["ads"]))}
+                if not need or need - set(sug):
+                    return {"ok": False, "error": f"{len(need - set(sug)) or 'Some'} ads have no approved picture or video yet. Add or approve media in ProAds (Campaigns), then try again."}, 400
+                mm = {k: f"media:{sug[k]['id']}" for k in need}
+                if platform == "tiktok":
+                    row = tiktok_ads_ready(cid)
+                    if not row:
+                        return {"ok": False, "error": "The TikTok ad account is not connected."}, 400
+                    pid = str(args.get("pixel_id") or "")
+                    if not pid:
+                        with state.lock:
+                            sales = (state.tiktok.get(cid) or {}).get("pixel_code")
+                        pid = next((p_["pixel_id"] for p_ in tiktok_api.pixels(tt_http(), tt_token(cid, row), row["advertiser_id"]) if p_["code"] == sales), "")
+                    if not pid:
+                        return {"ok": False, "error": "ProAds could not tell which TikTok Pixel to use. Send pixel_id."}, 400
+                    pl = draft.get("placement") or {}
+                    body = {"plan": plan, "media": mm, "pixel_id": pid, "draft_id": did, "landing_url": str(args.get("landing_url") or "")}
+                    if pl.get("action") == "create_adgroup_in_existing_campaign" and pl.get("campaign_id"):
+                        body["existing_campaign_id"] = pl["campaign_id"]
+                    out = ai_internal(cid, campaign_publish_tiktok, cid, body=body)
+                else:
+                    out = ai_internal(cid, campaign_publish, cid, body={"plan": plan, "images": mm, "draft_id": did, "landing_url": str(args.get("landing_url") or "")})
+                name = (out or {}).get("name") or plan.get("name") or "campaign"
+                res = {"ok": True, "platform": platform, "campaign_id": (out or {}).get("campaign_id"), "name": name, "status": "PAUSED",
+                       "next": "Created paused: nothing is spending. Call resume_campaign with confirm true to turn it on, only if the person asks."}
+                text, ref = f"published the {where(platform)} campaign \"{name}\" (paused, nothing spending yet).", did
         except HTTPException as e:
             msg = e.description if not getattr(e, "response", None) else (e.response.get_json(silent=True) or {}).get("error")
             return {"ok": False, "error": str(msg or "ProAds could not do that.")[:300]}, e.code or 400
         ai_writes[cid] = recent + [now]
-        name = (out or {}).get("name") or campaign_id
         with state.lock:
-            state.activity.log(cid, "ai", f"Your AI \"{key['label']}\" {'turned on' if live else 'paused'} the {'TikTok' if platform == 'tiktok' else 'Meta'} "
-                                          f"campaign \"{name}\".", f"{key['id']}:{tool}:{campaign_id}:{int(now)}")
-        log.info("AI key %s %s %s campaign %s for %s", key["id"], tool, platform, campaign_id, cid)
-        return {"ok": True, "platform": platform, "campaign_id": campaign_id, "name": name, "status": "ACTIVE" if live else "PAUSED"}, 200
+            state.activity.log(cid, "ai", f"Your AI \"{key['label']}\" {text}", f"{key['id']}:{tool}:{ref}:{int(now)}")
+        log.info("AI key %s %s for %s", key["id"], tool, cid)
+        return res, 200
 
     @flask.get("/ai/openapi.json")
     def ai_openapi():
-        return ai_access.openapi(public_base(), write=request.args.get("access") == "write")
+        return ai_access.openapi(public_base(), write=request.args.get("access") in ("write", "full"))
 
     @flask.post("/ai/v1/<name>")
     def ai_v1_write(name):
@@ -4944,9 +5004,9 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         if method == "initialize":
             return ok({"protocolVersion": params.get("protocolVersion") or "2025-03-26", "capabilities": {"tools": {}},
                        "serverInfo": {"name": "proads", "version": PROADS_VERSION},
-                       "instructions": ("Read this business's ProAds results, TikTok campaigns and recent orders. You may also pause or resume the campaigns ProAds built for it; "
+                       "instructions": ("Read this business's ProAds results, TikTok campaigns and recent orders. You may also plan and publish campaigns (always created paused) and pause or resume them; "
                                         "resume only when the person asks, with confirm true. You cannot change anything else."
-                                        if scope == "write" else "Read-only access to this business's ProAds results, TikTok campaigns and recent orders.")})
+                                        if scope == "full" else "Read-only access to this business's ProAds results, TikTok campaigns and recent orders.")})
         if method == "ping":
             return ok({})
         if method == "tools/list":

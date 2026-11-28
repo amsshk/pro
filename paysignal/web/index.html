@@ -5125,7 +5125,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       h("button", { class: "btn btn-ghost", type: "button", onclick: () => copy(text) }, "Copy"));
     function drawList(keys) {
       list.replaceChildren(keys.length ? h("div", {}, keys.map((k) => h("div", { class: "between", style: "padding:8px 0;border-top:1px solid var(--line)" },
-        h("span", {}, h("b", {}, k.label), " ", h("span", { class: "badge " + (k.scope === "write" ? "b-est" : "b-neutral") }, k.scope === "write" ? "Read and write" : "Read only"), h("span", { class: "small" }, " · made " + new Date(k.created_at * 1000).toLocaleDateString() + (k.last_used ? " · last used " + new Date(k.last_used * 1000).toLocaleString() : " · not used yet"))),
+        h("span", {}, h("b", {}, k.label), " ", h("span", { class: "badge " + (k.scope === "full" ? "b-est" : "b-neutral") }, k.scope === "full" ? "Full access" : "Read only"), h("span", { class: "small" }, " · made " + new Date(k.created_at * 1000).toLocaleDateString() + (k.last_used ? " · last used " + new Date(k.last_used * 1000).toLocaleString() : " · not used yet"))),
         h("button", { class: "btn btn-ghost", type: "button", onclick: async () => {
           await api("/ai-access/" + cid() + "/" + k.id + "/revoke", { method: "POST" });
           const fresh = await api("/ai-access/" + cid()); drawList(fresh.keys); toast("Key removed");
@@ -5142,22 +5142,22 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     }
     root.replaceChildren(layout("#/ai", [
       h("header", {}, h("h1", {}, "Connect your AI"),
-        h("p", { class: "sub" }, "Let ChatGPT, Claude or any AI assistant work with your ProAds numbers. You choose what each key can do. No key can change your code or settings, publish new campaigns, send messages, or see customer details.")),
+        h("p", { class: "sub" }, "Let ChatGPT, Claude or any AI assistant work with your ProAds numbers. You choose what each key can do. No key can change your code or settings, send messages, or see customer details.")),
       h("section", { class: "card" }, h("h2", {}, "1. Make a key"),
         h("div", { style: "display:flex;flex-direction:column;gap:8px;max-width:560px" },
           choice("read", "Read only (recommended)", "It can read your results, campaigns and recent orders. It cannot change anything."),
-          choice("write", "Read and write", "Also lets it pause or resume the campaigns ProAds built for you. Turning one on spends money, so the AI must send a confirmation. Every change is listed on your Home."),
+          choice("full", "Full access", "Also lets it plan and publish campaigns and pause or resume them. New campaigns are always created paused, and turning one on (which spends money) needs a confirmation from the AI. Every change is listed on your Home."),
           h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px" }, label, h("button", { class: "btn btn-primary", type: "button", onclick: make }, "Make key"))),
         newKey, h("h3", { style: "margin:14px 0 4px;font-size:15px" }, "Your keys"), list),
       h("section", { class: "card" }, h("h2", {}, "2a. ChatGPT"),
         h("ol", { class: "list" },
           h("li", {}, "In ChatGPT, create a GPT: Explore GPTs → Create → Configure → Actions → Create new action."),
-          h("li", {}, "Choose Import from URL and paste this address (for a read-and-write key add ?access=write at the end):"), code(info.openapi),
+          h("li", {}, "Choose Import from URL and paste this address (for a full-access key add ?access=full at the end):"), code(info.openapi),
           h("li", {}, "Authentication → API key → Auth type Bearer → paste your key."),
           h("li", {}, "Save. Ask it: \"How did my TikTok campaign do this week?\""))),
       h("section", { class: "card" }, h("h2", {}, "2b. Claude or any other AI that supports MCP"),
         h("p", { class: "sub", style: "margin:0" }, "Add a remote MCP server with this address, and send your key as a Bearer token (header Authorization: Bearer your-key):"),
-        code(info.mcp), h("p", { class: "small", style: "margin:0" }, "Read tools: proads_overview, tiktok_campaigns, proads_campaigns, recent_orders. A read-and-write key also gets pause_campaign and resume_campaign."),
+        code(info.mcp), h("p", { class: "small", style: "margin:0" }, "Read tools: proads_overview, tiktok_campaigns, proads_campaigns, recent_orders. A full-access key also gets plan_campaign, publish_campaign, pause_campaign and resume_campaign."),
         h("p", { class: "small", style: "margin:0" }, h("b", {}, "If the app says \"Authorization is reserved\": "), "use another header name, ", h("code", {}, "X-ProAds-Key"), " with your key as its value. If the app has no header field at all, put the key at the end of the address instead: ", h("code", {}, info.mcp + "/your-key"), ". Treat that address like a password.")),
       h("p", { class: "small" }, "Anything you ask is shared with the AI company you use. Remove a key here at any time and it stops working straight away.")]));
   }

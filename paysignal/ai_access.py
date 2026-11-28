@@ -2,7 +2,7 @@
 
 A key belongs to one business, is shown once, is stored only as a hash and can be revoked at any time. It is never the
 business's sign-in key. The business chooses when it makes the key: "read" (results, campaigns, recent orders; nothing can
-change or spend money) or "write" (also pause and resume its own campaigns; resuming needs an explicit confirm)."""
+change or spend money) or "full" (also plan and publish campaigns, always paused, and pause or resume them; resuming needs an explicit confirm)."""
 from __future__ import annotations
 
 import hashlib
@@ -28,21 +28,32 @@ TOOLS = [
                     "refunds, and whether it was sent to Meta and TikTok. No customer details.", "params": {}},
 ]
 
-# Only for keys made with "read and write". Each one is recorded in the business's Home activity.
+# Only for keys made with "full access". Each change is recorded in the business's Home activity. Nothing here can touch code,
+# settings, billing, messages or customer details, and campaigns are always created paused.
 PLATFORMS = ["tiktok", "meta"]
+_PC = {"platform": {"type": "string", "enum": PLATFORMS, "description": "tiktok or meta."},
+       "campaign_id": {"type": "string", "description": "The campaign id from proads_campaigns."}}
 WRITE_TOOLS = [
-    {"name": "pause_campaign", "path": "/ai/v1/pause_campaign", "write": True,
-     "description": "Pause one of the campaigns ProAds built (stops spending). Get the id from proads_campaigns.",
-     "params": {"platform": {"type": "string", "enum": PLATFORMS, "description": "tiktok or meta."},
-                "campaign_id": {"type": "string", "description": "The campaign id from proads_campaigns."}}},
-    {"name": "resume_campaign", "path": "/ai/v1/resume_campaign", "write": True,
+    {"name": "pause_campaign", "path": "/ai/v1/pause_campaign", "write": True, "required": ["platform", "campaign_id"],
+     "description": "Pause one of the campaigns ProAds built (stops spending). Get the id from proads_campaigns.", "params": _PC},
+    {"name": "resume_campaign", "path": "/ai/v1/resume_campaign", "write": True, "required": ["platform", "campaign_id", "confirm"],
      "description": "Turn one of the campaigns ProAds built back on. This starts spending the campaign's budget, so "
                     "confirm must be true and the person should have asked for it.",
-     "params": {"platform": {"type": "string", "enum": PLATFORMS, "description": "tiktok or meta."},
-                "campaign_id": {"type": "string", "description": "The campaign id from proads_campaigns."},
-                "confirm": {"type": "boolean", "description": "Must be true: this spends money."}}},
+     "params": {**_PC, "confirm": {"type": "boolean", "description": "Must be true: this spends money."}}},
+    {"name": "plan_campaign", "path": "/ai/v1/plan_campaign", "write": True, "required": ["platform", "daily_budget"],
+     "description": "Ask ProAds to plan a new ad campaign for this business (audience, ad groups, ad copy). Nothing is created in the "
+                    "ad account and nothing is spent. Returns a draft_id for publish_campaign.",
+     "params": {"platform": _PC["platform"], "daily_budget": {"type": "number", "description": "Daily budget in the business's ad currency."},
+                "goal": {"type": "string", "description": "What the campaign should achieve, in plain words (optional)."},
+                "notes": {"type": "string", "description": "Anything ProAds should know, e.g. the product to push (optional)."}}},
+    {"name": "publish_campaign", "path": "/ai/v1/publish_campaign", "write": True, "required": ["draft_id"],
+     "description": "Create a planned campaign (from plan_campaign) in the business's ad account, using its approved pictures and videos. "
+                    "It is always created PAUSED: nothing spends until resume_campaign with confirm.",
+     "params": {"draft_id": {"type": "string", "description": "The draft_id returned by plan_campaign."},
+                "pixel_id": {"type": "string", "description": "TikTok only: the Pixel number to optimise with (optional; ProAds uses the sales pixel)."},
+                "landing_url": {"type": "string", "description": "The shop page the ads open (optional; ProAds uses the business's website)."}}},
 ]
-SCOPES = ("read", "write")
+SCOPES = ("read", "full")
 
 
 def hash_key(key: str) -> str:
@@ -60,7 +71,7 @@ class AIKeyStore:
         self.db.commit()
 
     def create(self, client_id: str, label: str, scope: str = "read") -> Optional[tuple[int, str]]:
-        scope = scope if scope in SCOPES else "read"
+        scope = "full" if scope in ("full", "write") else "read"
         if self.db.execute("SELECT COUNT(*) FROM ai_keys WHERE client_id=? AND revoked=0", (client_id,)).fetchone()[0] >= MAX_ACTIVE:
             return None
         key = PREFIX + secrets.token_urlsafe(32)
@@ -70,7 +81,7 @@ class AIKeyStore:
         return cur.lastrowid, key
 
     def list(self, client_id: str) -> list[dict]:
-        return [{"id": r[0], "label": r[1], "created_at": r[2], "last_used": r[3], "scope": r[4]} for r in self.db.execute(
+        return [{"id": r[0], "label": r[1], "created_at": r[2], "last_used": r[3], "scope": "full" if r[4] in ("full", "write") else "read"} for r in self.db.execute(
             "SELECT id, label, created_at, last_used, scope FROM ai_keys WHERE client_id=? AND revoked=0 ORDER BY id", (client_id,))]
 
     def revoke(self, client_id: str, key_id: int) -> bool:
@@ -86,7 +97,7 @@ class AIKeyStore:
             return None
         self.db.execute("UPDATE ai_keys SET last_used=? WHERE id=?", (int(time.time()), row[0]))
         self.db.commit()
-        return {"id": row[0], "client_id": row[1], "scope": row[2], "label": row[3]}
+        return {"id": row[0], "client_id": row[1], "scope": "full" if row[2] in ("full", "write") else "read", "label": row[3]}
 
     def client_for(self, key: str) -> Optional[str]:
         k = self.lookup(key)
@@ -94,18 +105,18 @@ class AIKeyStore:
 
 
 def tools_for(scope: str) -> list[dict]:
-    return TOOLS + (WRITE_TOOLS if scope == "write" else [])
+    return TOOLS + (WRITE_TOOLS if scope == "full" else [])
 
 
 def openapi(base: str, write: bool = False) -> dict:
     """The file ChatGPT's Custom GPT 'Actions' imports. Read operations; with write=True also the two campaign actions."""
     paths = {}
-    for t in tools_for("write" if write else "read"):
+    for t in tools_for("full" if write else "read"):
         if t.get("write"):
             props = {k: {"type": v["type"], "description": v["description"], **({"enum": v["enum"]} if "enum" in v else {})} for k, v in t["params"].items()}
             paths[t["path"]] = {"post": {
                 "operationId": t["name"], "summary": t["description"], "description": t["description"],
-                "requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object", "properties": props, "required": ["platform", "campaign_id"]}}}},
+                "requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object", "properties": props, "required": t["required"]}}}},
                 "responses": {"200": {"description": "JSON", "content": {"application/json": {"schema": {"type": "object"}}}}}}}
             continue
         paths[t["path"]] = {"get": {
@@ -114,8 +125,8 @@ def openapi(base: str, write: bool = False) -> dict:
                             "schema": {"type": "string", "enum": v["enum"]}} for k, v in t["params"].items()],
             "responses": {"200": {"description": "JSON", "content": {"application/json": {"schema": {"type": "object"}}}}}}}
     return {"openapi": "3.1.0",
-            "info": {"title": "ProAds (read and write)" if write else "ProAds (read only)", "version": "1.0.0",
-                     "description": ("Read this business's ProAds numbers and pause or resume the campaigns ProAds built. Resuming spends money and needs confirm=true."
+            "info": {"title": "ProAds (full access)" if write else "ProAds (read only)", "version": "1.0.0",
+                     "description": ("Read this business's ProAds numbers, plan and publish campaigns (always created paused), and pause or resume them. Resuming spends money and needs confirm=true."
                                      if write else "Read this business's ProAds numbers. Cannot change, publish or spend anything.")},
             "servers": [{"url": base}], "paths": paths,
             "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}}, "security": [{"bearer": []}]}
@@ -129,6 +140,6 @@ def mcp_tools(scope: str = "read") -> list[dict]:
             props[k] = {"type": v.get("type", "string"), "description": v["description"], **({"enum": v["enum"]} if "enum" in v else {})}
         w = bool(t.get("write"))
         out.append({"name": t["name"], "description": t["description"],
-                    "inputSchema": {"type": "object", "properties": props, **({"required": ["platform", "campaign_id"]} if w else {})},
+                    "inputSchema": {"type": "object", "properties": props, **({"required": t["required"]} if w else {})},
                     "annotations": {"readOnlyHint": not w, "destructiveHint": False}})
     return out
