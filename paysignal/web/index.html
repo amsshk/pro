@@ -407,7 +407,7 @@ main{background:transparent}
 .pa-ev{display:grid;grid-template-columns:36px 1fr auto;gap:14px;align-items:start;padding:10px 0;position:relative}
 .pa-ev:not(:last-child)::before{content:"";position:absolute;left:17px;top:46px;bottom:-10px;width:2px;background:var(--line)}
 .pa-ic{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;background:var(--win-bg);color:var(--win-txt);position:relative;z-index:1}
-.pa-ic.email{background:var(--violet-chip);color:var(--violet-txt)}
+.pa-ic.ai,.pa-ic.email{background:var(--violet-chip);color:var(--violet-txt)}
 .pa-ic.problem{background:var(--amber-chip);color:var(--amber-txt)}
 .pa-ev .t{font-size:15px;line-height:1.4;overflow-wrap:anywhere;padding-top:1px}
 .pa-ev .t b{font-weight:600}
@@ -4776,7 +4776,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
   // ---------- Home: what ProAds did for the business (recorded facts only) ----------
   function activityBlocks(act) {
     if (!act) return [];
-    const D = { sent: "M5 12l4 4 10-10", kept: "M5 12h14M5 8h14M5 16h14", built: "M12 5v14M5 12h14", email: "M4 6h16v12H4zM4 7l8 6 8-6", problem: "M12 8v5M12 16.5v.01M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" };
+    const D = { sent: "M5 12l4 4 10-10", kept: "M5 12h14M5 8h14M5 16h14", built: "M12 5v14M5 12h14", email: "M4 6h16v12H4zM4 7l8 6 8-6", ai: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z", problem: "M12 8v5M12 16.5v.01M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" };
     const pic = (k, d) => h("span", { class: "pa-ic " + k, "aria-hidden": "true" }, h("svg", { width: 18, height: 18, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" }, h("path", { d: d || D[k] || D.sent })));
     const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
     const when = (ts) => new Date(ts * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -5116,12 +5116,16 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     const newKey = h("div", {});
     const list = h("div", {});
     const label = h("input", { type: "text", maxlength: "40", placeholder: "Name, e.g. My ChatGPT", "aria-label": "Name for this AI key", style: "max-width:260px" });
+    let scope = "read";
+    const choice = (v, title, text) => { const id = "sc-" + v; return h("label", { for: id, style: "display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:12px;cursor:pointer" },
+      h("input", { type: "radio", name: "scope", id, value: v, checked: v === "read" ? true : null, style: "width:auto;min-height:0;margin-top:3px", onchange: () => { scope = v; } }),
+      h("span", { style: "display:flex;flex-direction:column;gap:2px" }, h("b", {}, title), h("span", { class: "small" }, text))); };
     const code = (text) => h("div", { style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0" },
       h("code", { style: "word-break:break-all;background:var(--violet-card);border:1px solid var(--violet-edge);border-radius:8px;padding:6px 10px;font-size:13px" }, text),
       h("button", { class: "btn btn-ghost", type: "button", onclick: () => copy(text) }, "Copy"));
     function drawList(keys) {
       list.replaceChildren(keys.length ? h("div", {}, keys.map((k) => h("div", { class: "between", style: "padding:8px 0;border-top:1px solid var(--line)" },
-        h("span", {}, h("b", {}, k.label), h("span", { class: "small" }, " · made " + new Date(k.created_at * 1000).toLocaleDateString() + (k.last_used ? " · last used " + new Date(k.last_used * 1000).toLocaleString() : " · not used yet"))),
+        h("span", {}, h("b", {}, k.label), " ", h("span", { class: "badge " + (k.scope === "write" ? "b-est" : "b-neutral") }, k.scope === "write" ? "Read and write" : "Read only"), h("span", { class: "small" }, " · made " + new Date(k.created_at * 1000).toLocaleDateString() + (k.last_used ? " · last used " + new Date(k.last_used * 1000).toLocaleString() : " · not used yet"))),
         h("button", { class: "btn btn-ghost", type: "button", onclick: async () => {
           await api("/ai-access/" + cid() + "/" + k.id + "/revoke", { method: "POST" });
           const fresh = await api("/ai-access/" + cid()); drawList(fresh.keys); toast("Key removed");
@@ -5130,7 +5134,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     drawList(info.keys);
     async function make() {
       try {
-        const r = await api("/ai-access/" + cid(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: label.value }) });
+        const r = await api("/ai-access/" + cid(), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: label.value, scope }) });
         newKey.replaceChildren(h("div", { class: "card", style: "background:var(--violet-card);border-color:var(--violet-edge)" },
           h("b", {}, "Your key. Copy it now, it is shown only once."), code(r.key)));
         const fresh = await api("/ai-access/" + cid()); drawList(fresh.keys); label.value = "";
@@ -5138,19 +5142,22 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     }
     root.replaceChildren(layout("#/ai", [
       h("header", {}, h("h1", {}, "Connect your AI"),
-        h("p", { class: "sub" }, "Let ChatGPT, Claude or any AI assistant read your ProAds numbers and answer questions about them. It can only read: it cannot change a campaign, go live, spend money or see customer details.")),
+        h("p", { class: "sub" }, "Let ChatGPT, Claude or any AI assistant work with your ProAds numbers. You choose what each key can do. No key can change your code or settings, publish new campaigns, send messages, or see customer details.")),
       h("section", { class: "card" }, h("h2", {}, "1. Make a key"),
-        h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center" }, label, h("button", { class: "btn btn-primary", type: "button", onclick: make }, "Make a read-only key")),
+        h("div", { style: "display:flex;flex-direction:column;gap:8px;max-width:560px" },
+          choice("read", "Read only (recommended)", "It can read your results, campaigns and recent orders. It cannot change anything."),
+          choice("write", "Read and write", "Also lets it pause or resume the campaigns ProAds built for you. Turning one on spends money, so the AI must send a confirmation. Every change is listed on your Home."),
+          h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:4px" }, label, h("button", { class: "btn btn-primary", type: "button", onclick: make }, "Make key"))),
         newKey, h("h3", { style: "margin:14px 0 4px;font-size:15px" }, "Your keys"), list),
       h("section", { class: "card" }, h("h2", {}, "2a. ChatGPT"),
         h("ol", { class: "list" },
           h("li", {}, "In ChatGPT, create a GPT: Explore GPTs → Create → Configure → Actions → Create new action."),
-          h("li", {}, "Choose Import from URL and paste:"), code(info.openapi),
+          h("li", {}, "Choose Import from URL and paste this address (for a read-and-write key add ?access=write at the end):"), code(info.openapi),
           h("li", {}, "Authentication → API key → Auth type Bearer → paste your key."),
           h("li", {}, "Save. Ask it: \"How did my TikTok campaign do this week?\""))),
       h("section", { class: "card" }, h("h2", {}, "2b. Claude or any other AI that supports MCP"),
         h("p", { class: "sub", style: "margin:0" }, "Add a remote MCP server with this address, and send your key as a Bearer token (header Authorization: Bearer your-key):"),
-        code(info.mcp), h("p", { class: "small", style: "margin:0" }, "Three tools: proads_overview, tiktok_campaigns, recent_orders. All read only."),
+        code(info.mcp), h("p", { class: "small", style: "margin:0" }, "Read tools: proads_overview, tiktok_campaigns, proads_campaigns, recent_orders. A read-and-write key also gets pause_campaign and resume_campaign."),
         h("p", { class: "small", style: "margin:0" }, h("b", {}, "If the app says \"Authorization is reserved\": "), "use another header name, ", h("code", {}, "X-ProAds-Key"), " with your key as its value. If the app has no header field at all, put the key at the end of the address instead: ", h("code", {}, info.mcp + "/your-key"), ". Treat that address like a password.")),
       h("p", { class: "small" }, "Anything you ask is shared with the AI company you use. Remove a key here at any time and it stops working straight away.")]));
   }

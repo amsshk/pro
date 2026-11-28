@@ -44,7 +44,8 @@ def test_ai_key_cannot_do_anything_else(app):
     assert c.get("/status/shop", headers=bearer(k)).status_code == 401
     assert c.post("/ai-access/shop", json={}, headers=bearer(k)).status_code == 401  # can't mint more keys
     assert c.get("/ai/v1/campaign-publish", headers=bearer(k)).status_code == 404
-    assert c.post("/ai/v1/overview", headers=bearer(k)).status_code == 405
+    assert c.post("/ai/v1/overview", headers=bearer(k)).status_code in (404, 405)       # read calls can't be posted to
+    assert c.post("/ai/v1/pause_campaign", json={"platform": "tiktok", "campaign_id": "C1"}, headers=bearer(k)).status_code == 403   # a read key can't write
 
 
 def test_wrong_missing_and_revoked_keys_are_refused(app):
@@ -73,7 +74,7 @@ def test_limit_of_five_and_lockout_after_wrong_keys(app):
 def test_openapi_for_chatgpt_and_mcp_for_claude(app):
     c = app.test_client()
     spec = c.get("/ai/openapi.json").json
-    assert spec["openapi"].startswith("3.") and set(spec["paths"]) == {"/ai/v1/overview", "/ai/v1/tiktok", "/ai/v1/orders"}
+    assert spec["openapi"].startswith("3.") and set(spec["paths"]) == {"/ai/v1/overview", "/ai/v1/tiktok", "/ai/v1/orders", "/ai/v1/campaigns"}
     assert all("get" in v and "post" not in v for v in spec["paths"].values())
     k = make_key(c)["key"]
     rpc = lambda m, p=None, i=1: c.post("/ai/mcp", json={"jsonrpc": "2.0", "id": i, "method": m, "params": p or {}}, headers=bearer(k))
@@ -84,7 +85,7 @@ def test_openapi_for_chatgpt_and_mcp_for_claude(app):
     assert c.post("/ai/mcp/" + k, json=body).status_code == 200                              # apps with only an address field
     assert c.post("/ai/mcp/wrong-key", json=body).status_code == 401
     tools = rpc("tools/list").json["result"]["tools"]
-    assert {t["name"] for t in tools} == {"proads_overview", "tiktok_campaigns", "recent_orders"}
+    assert {t["name"] for t in tools} == {"proads_overview", "tiktok_campaigns", "recent_orders", "proads_campaigns"}
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
     out = rpc("tools/call", {"name": "recent_orders", "arguments": {}}).json["result"]
     assert out["content"][0]["type"] == "text" and "orders" in out["content"][0]["text"]

@@ -1,8 +1,8 @@
-"""Read-only keys so a business can connect ChatGPT, Claude or any AI assistant to its own ProAds numbers.
+"""Keys so a business can connect ChatGPT, Claude or any AI assistant to its own ProAds.
 
-A key belongs to one business, can only READ (results, TikTok campaigns, recent orders), is shown once, is stored only as
-a hash, and can be revoked at any time. It is never the business's sign-in key, so pasting it into an AI tool exposes
-nothing that can change or spend money."""
+A key belongs to one business, is shown once, is stored only as a hash and can be revoked at any time. It is never the
+business's sign-in key. The business chooses when it makes the key: "read" (results, campaigns, recent orders; nothing can
+change or spend money) or "write" (also pause and resume its own campaigns; resuming needs an explicit confirm)."""
 from __future__ import annotations
 
 import hashlib
@@ -21,10 +21,28 @@ TOOLS = [
      "description": "TikTok ads for the last 7, 30 or 90 days: spend, views, clicks, payments counted by the TikTok pixel, "
                     "per campaign, plus ProAds' own verified orders for the same days.",
      "params": {"period": {"type": "string", "enum": ["today", "7", "30", "90"], "description": "How many days back (default 30)."}}},
+    {"name": "proads_campaigns", "path": "/ai/v1/campaigns",
+     "description": "The campaigns ProAds built for this business, on TikTok and Meta: id, name and status.", "params": {}},
     {"name": "recent_orders", "path": "/ai/v1/orders",
      "description": "The last 30 paid orders: amount, how it was paid, which ad it came from (or Direct / unknown), "
                     "refunds, and whether it was sent to Meta and TikTok. No customer details.", "params": {}},
 ]
+
+# Only for keys made with "read and write". Each one is recorded in the business's Home activity.
+PLATFORMS = ["tiktok", "meta"]
+WRITE_TOOLS = [
+    {"name": "pause_campaign", "path": "/ai/v1/pause_campaign", "write": True,
+     "description": "Pause one of the campaigns ProAds built (stops spending). Get the id from proads_campaigns.",
+     "params": {"platform": {"type": "string", "enum": PLATFORMS, "description": "tiktok or meta."},
+                "campaign_id": {"type": "string", "description": "The campaign id from proads_campaigns."}}},
+    {"name": "resume_campaign", "path": "/ai/v1/resume_campaign", "write": True,
+     "description": "Turn one of the campaigns ProAds built back on. This starts spending the campaign's budget, so "
+                    "confirm must be true and the person should have asked for it.",
+     "params": {"platform": {"type": "string", "enum": PLATFORMS, "description": "tiktok or meta."},
+                "campaign_id": {"type": "string", "description": "The campaign id from proads_campaigns."},
+                "confirm": {"type": "boolean", "description": "Must be true: this spends money."}}},
+]
+SCOPES = ("read", "write")
 
 
 def hash_key(key: str) -> str:
@@ -37,58 +55,80 @@ class AIKeyStore:
         self.db.execute("CREATE TABLE IF NOT EXISTS ai_keys (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL,"
                         " label TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL,"
                         " last_used INTEGER, revoked INTEGER NOT NULL DEFAULT 0)")
+        if "scope" not in [r[1] for r in self.db.execute("PRAGMA table_info(ai_keys)")]:
+            self.db.execute("ALTER TABLE ai_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'read'")      # every older key stays read only
         self.db.commit()
 
-    def create(self, client_id: str, label: str) -> Optional[tuple[int, str]]:
+    def create(self, client_id: str, label: str, scope: str = "read") -> Optional[tuple[int, str]]:
+        scope = scope if scope in SCOPES else "read"
         if self.db.execute("SELECT COUNT(*) FROM ai_keys WHERE client_id=? AND revoked=0", (client_id,)).fetchone()[0] >= MAX_ACTIVE:
             return None
         key = PREFIX + secrets.token_urlsafe(32)
-        cur = self.db.execute("INSERT INTO ai_keys (client_id, label, key_hash, created_at) VALUES (?,?,?,?)",
-                              (client_id, (label or "My AI").strip()[:40] or "My AI", hash_key(key), int(time.time())))
+        cur = self.db.execute("INSERT INTO ai_keys (client_id, label, key_hash, created_at, scope) VALUES (?,?,?,?,?)",
+                              (client_id, (label or "My AI").strip()[:40] or "My AI", hash_key(key), int(time.time()), scope))
         self.db.commit()
         return cur.lastrowid, key
 
     def list(self, client_id: str) -> list[dict]:
-        return [{"id": r[0], "label": r[1], "created_at": r[2], "last_used": r[3]} for r in self.db.execute(
-            "SELECT id, label, created_at, last_used FROM ai_keys WHERE client_id=? AND revoked=0 ORDER BY id", (client_id,))]
+        return [{"id": r[0], "label": r[1], "created_at": r[2], "last_used": r[3], "scope": r[4]} for r in self.db.execute(
+            "SELECT id, label, created_at, last_used, scope FROM ai_keys WHERE client_id=? AND revoked=0 ORDER BY id", (client_id,))]
 
     def revoke(self, client_id: str, key_id: int) -> bool:
         cur = self.db.execute("UPDATE ai_keys SET revoked=1 WHERE client_id=? AND id=? AND revoked=0", (client_id, key_id))
         self.db.commit()
         return cur.rowcount == 1
 
-    def client_for(self, key: str) -> Optional[str]:
+    def lookup(self, key: str) -> Optional[dict]:
         if not key.startswith(PREFIX):
             return None
-        row = self.db.execute("SELECT id, client_id FROM ai_keys WHERE key_hash=? AND revoked=0", (hash_key(key),)).fetchone()
+        row = self.db.execute("SELECT id, client_id, scope, label FROM ai_keys WHERE key_hash=? AND revoked=0", (hash_key(key),)).fetchone()
         if not row:
             return None
         self.db.execute("UPDATE ai_keys SET last_used=? WHERE id=?", (int(time.time()), row[0]))
         self.db.commit()
-        return row[1]
+        return {"id": row[0], "client_id": row[1], "scope": row[2], "label": row[3]}
+
+    def client_for(self, key: str) -> Optional[str]:
+        k = self.lookup(key)
+        return k["client_id"] if k else None
 
 
-def openapi(base: str) -> dict:
-    """The file ChatGPT's Custom GPT 'Actions' imports. One read-only operation per tool."""
+def tools_for(scope: str) -> list[dict]:
+    return TOOLS + (WRITE_TOOLS if scope == "write" else [])
+
+
+def openapi(base: str, write: bool = False) -> dict:
+    """The file ChatGPT's Custom GPT 'Actions' imports. Read operations; with write=True also the two campaign actions."""
     paths = {}
-    for t in TOOLS:
+    for t in tools_for("write" if write else "read"):
+        if t.get("write"):
+            props = {k: {"type": v["type"], "description": v["description"], **({"enum": v["enum"]} if "enum" in v else {})} for k, v in t["params"].items()}
+            paths[t["path"]] = {"post": {
+                "operationId": t["name"], "summary": t["description"], "description": t["description"],
+                "requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object", "properties": props, "required": ["platform", "campaign_id"]}}}},
+                "responses": {"200": {"description": "JSON", "content": {"application/json": {"schema": {"type": "object"}}}}}}}
+            continue
         paths[t["path"]] = {"get": {
             "operationId": t["name"], "summary": t["description"], "description": t["description"],
             "parameters": [{"name": k, "in": "query", "required": False, "description": v["description"],
                             "schema": {"type": "string", "enum": v["enum"]}} for k, v in t["params"].items()],
             "responses": {"200": {"description": "JSON", "content": {"application/json": {"schema": {"type": "object"}}}}}}}
     return {"openapi": "3.1.0",
-            "info": {"title": "ProAds (read only)", "version": "1.0.0",
-                     "description": "Read this business's ProAds numbers. Cannot change, publish or spend anything."},
+            "info": {"title": "ProAds (read and write)" if write else "ProAds (read only)", "version": "1.0.0",
+                     "description": ("Read this business's ProAds numbers and pause or resume the campaigns ProAds built. Resuming spends money and needs confirm=true."
+                                     if write else "Read this business's ProAds numbers. Cannot change, publish or spend anything.")},
             "servers": [{"url": base}], "paths": paths,
             "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}}, "security": [{"bearer": []}]}
 
 
-def mcp_tools() -> list[dict]:
+def mcp_tools(scope: str = "read") -> list[dict]:
     out = []
-    for t in TOOLS:
+    for t in tools_for(scope):
+        props = {}
+        for k, v in t["params"].items():
+            props[k] = {"type": v.get("type", "string"), "description": v["description"], **({"enum": v["enum"]} if "enum" in v else {})}
+        w = bool(t.get("write"))
         out.append({"name": t["name"], "description": t["description"],
-                    "inputSchema": {"type": "object", "properties": {k: {"type": "string", "enum": v["enum"], "description": v["description"]}
-                                                                       for k, v in t["params"].items()}},
-                    "annotations": {"readOnlyHint": True, "destructiveHint": False}})
+                    "inputSchema": {"type": "object", "properties": props, **({"required": ["platform", "campaign_id"]} if w else {})},
+                    "annotations": {"readOnlyHint": not w, "destructiveHint": False}})
     return out

@@ -4813,15 +4813,19 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
 
     @flask.post("/ai-access/<client_id>")
     def ai_access_create(client_id):
-        """A new read-only key. Shown once; only its hash is kept."""
+        """A new AI key, read only unless the business chooses "write". Shown once; only its hash is kept."""
         state.require_key(client_id)
-        label = str((request.get_json(silent=True) or {}).get("label") or "My AI")
+        body = request.get_json(silent=True) or {}
+        label = str(body.get("label") or "My AI")
+        scope = "write" if body.get("scope") == "write" else "read"
         with state.lock:
-            made = state.ai_keys.create(client_id, label)
+            made = state.ai_keys.create(client_id, label, scope)
         if not made:
             abort(400, f"You already have {ai_access.MAX_ACTIVE} AI keys. Remove one first.")
-        log.info("AI key %s created for %s", made[0], client_id)
-        return {"id": made[0], "key": made[1], "note": "Copy it now. It is shown only once and can only read your numbers."}
+        log.info("AI key %s (%s) created for %s", made[0], scope, client_id)
+        return {"id": made[0], "key": made[1], "scope": scope,
+                "note": "Copy it now. It is shown only once. " + ("It can read your numbers and pause or resume the campaigns ProAds built for you. Nothing else."
+                                                                if scope == "write" else "It can only read your numbers.")}
 
     @flask.post("/ai-access/<client_id>/<int:key_id>/revoke")
     def ai_access_revoke(client_id, key_id):
@@ -4841,12 +4845,12 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         # some apps reserve "Authorization": a custom header name or the key inside the address works too
         key = key or (request.headers.get("X-ProAds-Key") or "").strip() or (request.view_args or {}).get("key", "")
         with state.lock:
-            cid = state.ai_keys.client_for(key) if key else None
-        if not cid:
+            found = state.ai_keys.lookup(key) if key else None
+        if not found:
             state.login_limiter.fail(lock_key)
             abort(401, "Missing or wrong AI key. Create one in ProAds under Connect your AI.")
-        g.ai_client = cid
-        return cid
+        g.ai_client, g.ai_key = found["client_id"], found
+        return found["client_id"]
 
     def ai_read(tool: str, args: dict) -> dict:
         cid = ai_client()
@@ -4856,13 +4860,62 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             data = tiktok_live_data(cid, args.get("period") if args.get("period") in ("today", "7", "30", "90") else "30")
         elif tool == "recent_orders":
             data = orders_trace(cid)
+        elif tool == "proads_campaigns":
+            with state.lock:
+                data = {"campaigns": [{"platform": "meta", "id": l["campaign_id"], "name": l.get("name") or "", "status": l.get("status")}
+                                      for l in state.launches.list(cid)] +
+                                     [{"platform": "tiktok", "id": l["campaign_id"], "name": l.get("name") or "", "status": l.get("status")}
+                                      for l in state.tiktok_launches.list(cid) if l.get("status") != "REMOVED"]}
         else:
             abort(404, "Unknown tool.")
         return data if isinstance(data, dict) else (data.get_json() if hasattr(data, "get_json") else {})
 
+    ai_writes: dict = {}
+
+    def ai_write(tool: str, args: dict) -> tuple[dict, int]:
+        """The only things an AI key may change: pause or resume a campaign ProAds built for this business. It goes through the
+        same routes the app uses, so the payment rule and the real campaign-ownership check still apply. Nothing else is reachable."""
+        cid = ai_client()
+        key = g.ai_key
+        if key["scope"] != "write":
+            return {"ok": False, "error": "This key can only read. Make a read-and-write key in ProAds under Connect your AI."}, 403
+        platform, campaign_id = str(args.get("platform") or ""), str(args.get("campaign_id") or "")
+        if platform not in ("tiktok", "meta") or not campaign_id:
+            return {"ok": False, "error": "Send platform (tiktok or meta) and campaign_id from proads_campaigns."}, 400
+        live = tool == "resume_campaign"
+        if live and args.get("confirm") is not True:
+            return {"ok": False, "error": "Turning a campaign on spends money. Send confirm: true, and only when the person asked for it."}, 400
+        now = time.time()
+        recent = [t for t in ai_writes.get(cid, []) if now - t < 3600]
+        if len(recent) >= 20:
+            return {"ok": False, "error": "Too many changes in the last hour (20). Try again later."}, 429
+        view = campaign_tiktok_launch if platform == "tiktok" else campaign_launch
+        from werkzeug.exceptions import HTTPException
+        try:
+            with flask.test_request_context(method="POST", json={"action": "live" if live else "pause", "confirm": True}):
+                g.ai_client = cid
+                out = view(cid, campaign_id)
+        except HTTPException as e:
+            msg = e.description if not getattr(e, "response", None) else (e.response.get_json(silent=True) or {}).get("error")
+            return {"ok": False, "error": str(msg or "ProAds could not do that.")[:300]}, e.code or 400
+        ai_writes[cid] = recent + [now]
+        name = (out or {}).get("name") or campaign_id
+        with state.lock:
+            state.activity.log(cid, "ai", f"Your AI \"{key['label']}\" {'turned on' if live else 'paused'} the {'TikTok' if platform == 'tiktok' else 'Meta'} "
+                                          f"campaign \"{name}\".", f"{key['id']}:{tool}:{campaign_id}:{int(now)}")
+        log.info("AI key %s %s %s campaign %s for %s", key["id"], tool, platform, campaign_id, cid)
+        return {"ok": True, "platform": platform, "campaign_id": campaign_id, "name": name, "status": "ACTIVE" if live else "PAUSED"}, 200
+
     @flask.get("/ai/openapi.json")
     def ai_openapi():
-        return ai_access.openapi(public_base())
+        return ai_access.openapi(public_base(), write=request.args.get("access") == "write")
+
+    @flask.post("/ai/v1/<name>")
+    def ai_v1_write(name):
+        if name not in {t["name"] for t in ai_access.WRITE_TOOLS}:
+            abort(404, "Unknown call.")
+        out, code = ai_write(name, request.get_json(silent=True) or {})
+        return jsonify(out), code
 
     @flask.get("/ai/v1/<name>")
     def ai_v1(name):
@@ -4882,6 +4935,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, 400
         rid, method, params = body.get("id"), body.get("method"), body.get("params") or {}
         ai_client()                                          # every call needs the key
+        scope = g.ai_key["scope"]
         if rid is None:                                      # notifications (e.g. notifications/initialized)
             return Response(status=202)
 
@@ -4890,15 +4944,20 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         if method == "initialize":
             return ok({"protocolVersion": params.get("protocolVersion") or "2025-03-26", "capabilities": {"tools": {}},
                        "serverInfo": {"name": "proads", "version": PROADS_VERSION},
-                       "instructions": "Read-only access to this business's ProAds results, TikTok campaigns and recent orders."})
+                       "instructions": ("Read this business's ProAds results, TikTok campaigns and recent orders. You may also pause or resume the campaigns ProAds built for it; "
+                                        "resume only when the person asks, with confirm true. You cannot change anything else."
+                                        if scope == "write" else "Read-only access to this business's ProAds results, TikTok campaigns and recent orders.")})
         if method == "ping":
             return ok({})
         if method == "tools/list":
-            return ok({"tools": ai_access.mcp_tools()})
+            return ok({"tools": ai_access.mcp_tools(scope)})
         if method == "tools/call":
             name = str(params.get("name") or "")
-            if name not in {t["name"] for t in ai_access.TOOLS}:
+            if name not in {t["name"] for t in ai_access.tools_for(scope)}:
                 return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "Unknown tool"}}
+            if name in {t["name"] for t in ai_access.WRITE_TOOLS}:
+                out, code = ai_write(name, params.get("arguments") or {})
+                return ok({"isError": not out.get("ok"), "content": [{"type": "text", "text": json.dumps(out)}]})
             try:
                 data = ai_read(name, params.get("arguments") or {})
                 return ok({"content": [{"type": "text", "text": json.dumps(data, default=str)[:60000]}]})
