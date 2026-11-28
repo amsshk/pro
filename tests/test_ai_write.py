@@ -29,7 +29,7 @@ def test_full_key_can_only_plan_publish_pause_and_resume(app):  # noqa: F811
     r = mk(c, "read"), mk(c, "full")
     read, full = r
     names = lambda k: {t["name"] for t in rpc(c, k, "tools/list").json["result"]["tools"]}
-    assert names(read) == {"proads_overview", "tiktok_campaigns", "proads_campaigns", "recent_orders"}
+    assert names(read) == {"proads_overview", "tiktok_campaigns", "proads_campaigns", "recent_orders", "shopify_totals"}
     assert names(full) == names(read) | {"pause_campaign", "resume_campaign", "plan_campaign", "publish_campaign"}          # nothing else, ever
     camps = call(c, full, "proads_campaigns", {})[1]["campaigns"]
     assert camps and camps[0]["platform"] == "tiktok" and camps[0]["id"] == "C1"

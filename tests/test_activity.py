@@ -147,3 +147,21 @@ def test_owner_home_counts_the_events_proads_sent_for_itself(tmp_path):
     s.delivery.result("proads:first:inv1", {"status": 200, "body": {"events_received": 1, "fbtrace_id": "t"}})
     r = a.test_client().get("/proads-results/pro", headers=H).get_json()
     assert r["meta_sent_total"] == 1 and r["sent_meta"] == 1
+
+
+def test_shopify_totals_cover_every_order_not_only_the_last_30(st):
+    from tests.test_ai_access import make_key, bearer
+    app, s = st
+    c = app.test_client()
+    base = datetime(2026, 8, 3, 12, tzinfo=timezone.utc)
+    pays = [Payment(client_id="shop", source="shopify", external_id=f"o{i}", kind="purchase", amount=100.0 + i, currency="AED",
+                    occurred_at=base + timedelta(days=i * 3), email=f"b{i}@x.com") for i in range(40)]
+    pays.append(Payment(client_id="shop", source="stripe", external_id="ch_x", kind="purchase", amount=999.0, currency="AED", occurred_at=base, email="s@x.com"))
+    s.ingest("shop", pays)
+    s.store.db.commit()
+    k = make_key(c, "shop", KEY)["key"]
+    out = c.get("/ai/v1/shopify", headers=bearer(k)).json
+    assert out["orders"] == 40 and out["revenue"] == sum(100 + i for i in range(40))      # all 40, the Stripe one is not Shopify
+    assert out["first_order"] == "2026-08-03" and out["last_order"] == (base + timedelta(days=117)).date().isoformat()
+    assert sum(m["orders"] for m in out["by_month_utc"]) == 40 and out["by_month_utc"][0]["month"] == "2026-08"
+    assert "No Shopify store is connected" in out["history_limit"]            # said plainly: these arrived without a connected store

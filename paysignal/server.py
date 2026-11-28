@@ -2572,6 +2572,40 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                                   key=lambda x: (x["name"] == "Direct / unknown", -x["orders"]))
         return out
 
+    def shopify_history(client_id: str) -> dict:
+        """Every Shopify order ProAds holds, from the first to the last: totals, per month, per ad source, and how far back Shopify
+        lets ProAds read (so a total is never mistaken for the shop's whole life when it is not)."""
+        out = shopify_numbers(client_id, "2000-01-01")
+        months: dict = {}
+        first = last = None
+        with state.lock:
+            eng = state.engine(client_id)
+            twins = {(r[0], r[1]) for r in state.store.db.execute(
+                "SELECT kept_source, kept_id FROM merged_payments WHERE client_id=? AND source='shopify'", (client_id,))}
+            for p_ in eng.store.purchases(client_id):
+                if not (p_.source == "shopify" or (p_.source, p_.external_id) in twins):
+                    continue
+                kept = p_.amount - eng.store.refunded_amount(client_id, p_.external_id)
+                if kept <= 0.005:
+                    continue
+                m = months.setdefault(p_.occurred_at.strftime("%Y-%m"), {"orders": 0, "revenue": 0.0})
+                m["orders"] += 1
+                m["revenue"] += kept
+                first = p_.occurred_at if first is None or p_.occurred_at < first else first
+                last = p_.occurred_at if last is None or p_.occurred_at > last else last
+            shop = state.store.shop_for(client_id) or {}
+        out["first_order"] = first.date().isoformat() if first else None
+        out["last_order"] = last.date().isoformat() if last else None
+        out["by_month_utc"] = [{"month": k, "orders": v["orders"], "revenue": round(v["revenue"], 2)} for k, v in sorted(months.items())]
+        out["shopify_store"] = shop.get("shop") or None
+        out["connected_on"] = datetime.fromtimestamp(shop["connected_at"], timezone.utc).date().isoformat() if shop.get("connected_at") else None
+        scope = shop.get("scope") or ""
+        out["history_limit"] = (None if "read_all_orders" in scope else
+            "Shopify lets ProAds import only the last 60 days of orders (the read_all_orders permission is not granted), "
+            "so this is NOT the shop's whole history. Older orders can be added from a Shopify orders export.") if shop else \
+            "No Shopify store is connected to ProAds for this business: these are only orders that arrived by webhook or upload."
+        return out
+
     @flask.get("/proads-results/<client_id>")
     def proads_results_view(client_id):
         """Home: only what ProAds did for this business since it signed up (campaigns, spend, paid orders from
@@ -4900,6 +4934,8 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             data = tiktok_live_data(cid, args.get("period") if args.get("period") in ("today", "7", "30", "90") else "30")
         elif tool == "recent_orders":
             data = orders_trace(cid)
+        elif tool == "shopify_totals":
+            data = shopify_history(cid)
         elif tool == "proads_campaigns":
             with state.lock:
                 data = {"campaigns": [{"platform": "meta", "id": l["campaign_id"], "name": l.get("name") or "", "status": l.get("status")}

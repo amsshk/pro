@@ -23,6 +23,10 @@ TOOLS = [
      "params": {"period": {"type": "string", "enum": ["today", "7", "30", "90"], "description": "How many days back (default 30)."}}},
     {"name": "proads_campaigns", "path": "/ai/v1/campaigns",
      "description": "The campaigns ProAds built for this business, on TikTok and Meta: id, name and status.", "params": {}},
+    {"name": "shopify_totals", "path": "/ai/v1/shopify",
+     "description": "Every Shopify order ProAds holds for this business, from the first to the latest: orders, money kept after refunds, "
+                    "per month, per ad source, and how far back ProAds is allowed to read Shopify (history_limit). No customer details.",
+     "params": {}},
     {"name": "recent_orders", "path": "/ai/v1/orders",
      "description": "The last 30 paid orders: amount, how it was paid, which ad it came from (or Direct / unknown), "
                     "refunds, and whether it was sent to Meta and TikTok. No customer details.", "params": {}},
