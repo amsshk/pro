@@ -108,3 +108,4 @@ def test_exact_shopify_numbers_for_the_circles(tmp_path):
     sh = c.get("/proads-results/shop?period=7", headers=H).json["shopify"]
     assert sh["known"] and sh["orders"] == 2 and sh["revenue"] == 1365.0, sh        # 965 (as Stripe twin) + 400
     assert sh["from_tiktok"] == 1 and sh["from_meta"] == 1 and sh["checkouts"] == 3
+    assert {x["name"]: (x["orders"], x["revenue"]) for x in sh["by_source"]} == {"TikTok ad": (1, 965.0), "Meta ad (Facebook / Instagram)": (1, 400.0)}

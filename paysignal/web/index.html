@@ -4693,12 +4693,16 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       if (ttOk) {
         const t = tt.totals, tr = tt.truth || {}, tracked = tr.tracked || 0;
         const said = tt.purchases_known === false ? null : t.results;
+        const sh = res && res.shopify && res.shopify.known ? res.shopify : null;           // exact figures from Shopify's orders
+        const unknown = sh ? ((sh.by_source || []).find((x) => x.name === "Direct / unknown") || { orders: 0 }).orders : 0;
         const reading = t.spend === 0 ? "No TikTok spend in these days."
           : said === null ? "TikTok did not report purchases for these days. ProAds tied " + tracked + " paid order" + (tracked === 1 ? "" : "s") + " to a TikTok ad click."
           : said === tracked ? "TikTok and ProAds agree."
-          : said > tracked ? "TikTok counts more than ProAds could tie to a TikTok click. TikTok also credits people who saw or clicked an ad earlier and then bought another way, for example through a Google ad. Judge TikTok by the paid orders ProAds confirms."
+          : said > tracked ? "TikTok counts " + said + ", but ProAds could tie " + tracked + " paid order" + (tracked === 1 ? "" : "s") + " to a TikTok ad click. "
+              + (unknown ? unknown + " paid order" + (unknown === 1 ? " has" : "s have") + " no ad click recorded (Direct / unknown), so TikTok may be counting " + (unknown === 1 ? "it" : "one of them") + ": the buyer may have seen or clicked your TikTok ad earlier and opened the shop another way. "
+                          : "TikTok also credits people who saw or clicked an ad earlier and then bought another way, for example through a Google ad. ")
+              + "Judge TikTok by the paid orders ProAds confirms."
           : "ProAds tied more paid orders to TikTok than TikTok counted. Check that the TikTok pixel fires on your checkout.";
-        const sh = res && res.shopify && res.shopify.known ? res.shopify : null;           // exact figures from Shopify's orders
         const stages = [
           { label: "Spent", value: t.spend, fmt: fmt.format(Math.round(t.spend)), sub: cur },
           { label: "Views", value: t.impressions, fmt: fmt.format(t.impressions) },
@@ -4713,6 +4717,11 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
         blockB = h("section", { class: "card", "aria-labelledby": "ans2" },
           h("div", { class: "between" }, h("h2", { id: "ans2", style: "font-size:20px;margin:0" }, "2 · Is TikTok telling the truth?"), chip()),
           river(stages),
+          sh && (sh.by_source || []).length ? h("div", { style: "display:flex;flex-direction:column;gap:6px" },
+            h("b", { style: "font-size:14px" }, "Where the " + fmt.format(sh.orders) + " paid order" + (sh.orders === 1 ? "" : "s") + " came from (Shopify)"),
+            h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" }, sh.by_source.map((x) => h("span", { class: "badge " + (x.name === "TikTok ad" ? "b-measured" : "b-neutral"), style: "font-size:13px;font-weight:500" },
+              x.name + " · " + fmt.format(x.orders) + " order" + (x.orders === 1 ? "" : "s") + " · " + money0(x.revenue, cur)))),
+            unknown ? h("span", { class: "sub", style: "font-size:12px" }, "Direct / unknown means Shopify recorded no ad click for the order.") : null) : null,
           sh ? null : h("span", { class: "sub", style: "font-size:12px" }, "Paid orders and money kept come from your Shopify orders (after refunds) once Shopify is connected."),
           h("div", { class: "truth" },
             h("div", { class: "side" }, h("span", { class: "sub", style: "font-size:13px" }, "TikTok says"), h("span", { class: "big" }, said === null ? "n/a" : fmt.format(said)),

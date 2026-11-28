@@ -2507,6 +2507,20 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         from a TikTok or Meta ad click, and checkouts started. A Shopify order that was kept as its Stripe twin still counts as Shopify."""
         first = datetime.fromisoformat(start).replace(tzinfo=timezone.utc)
         out = {"known": False, "orders": 0, "revenue": 0.0, "refunded": 0.0, "from_tiktok": 0, "from_meta": 0, "checkouts": None}
+        by: dict = {}
+        names = {"instagram": "Instagram", "ig": "Instagram", "facebook": "Facebook", "fb": "Facebook", "whatsapp": "WhatsApp",
+                 "snapchat": "Snapchat", "google": "Google", "tiktok": "TikTok"}
+
+        def origin(p) -> str:
+            ad = proads_results.from_ads(p)
+            if ad == "tiktok":
+                return "TikTok ad"
+            if ad == "meta":
+                return "Meta ad (Facebook / Instagram)"
+            if getattr(p, "gclid", None):
+                return "Google ad"
+            u = (p.utm_source or "").strip().lower()
+            return names.get(u, u.title()) if u else "Direct / unknown"
         with state.lock:
             eng = state.engine(client_id)
             twins = {(r[0], r[1]) for r in state.store.db.execute(
@@ -2527,6 +2541,9 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                     out["from_tiktok"] += 1
                 elif src == "meta":
                     out["from_meta"] += 1
+                o = by.setdefault(origin(p), {"orders": 0, "revenue": 0.0})
+                o["orders"] += 1
+                o["revenue"] += p.amount - ref
             try:
                 if state.store.db.execute("SELECT 1 FROM checkouts WHERE client_id=? LIMIT 1", (client_id,)).fetchone():
                     out["checkouts"] = state.store.db.execute("SELECT COUNT(*) FROM checkouts WHERE client_id=? AND created_at>=?",
@@ -2534,6 +2551,8 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             except Exception:
                 pass
         out["revenue"], out["refunded"] = round(out["revenue"], 2), round(out["refunded"], 2)
+        out["by_source"] = sorted(({"name": k, "orders": v["orders"], "revenue": round(v["revenue"], 2)} for k, v in by.items()),
+                                  key=lambda x: (x["name"] == "Direct / unknown", -x["orders"]))
         return out
 
     @flask.get("/proads-results/<client_id>")
