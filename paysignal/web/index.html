@@ -2557,6 +2557,8 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     } },
       h("p", { class: "small", style: "margin:0" }, "ProAds does everything: writes the campaign, picks your videos and the right Pixel, and creates it in TikTok switched off. Nothing spends until you press Go live."),
       h("label", { class: "f", for: "a-goal" }, "What the campaign is for", aGoal),
+      h("label", { class: "f", for: "a-buy" }, "Buying type", h("select", { id: "a-buy", disabled: true }, h("option", {}, "Auction"))),
+      h("p", { class: "small", style: "margin:-6px 0 0" }, "Auction: TikTok finds the best people for your budget and you pay as results come in. Reservation (Reach & Frequency) isn't available yet."),
       h("label", { class: "f", for: "a-budget" }, "Daily budget (" + (ttA.currency || adsCurrency()) + ")", aBudget),
       aMsg, aBtn);
     const modeBtn = (label, key) => h("button", { class: "chip", type: "button", "aria-pressed": "false", onclick: () => setMode(key) }, label);
