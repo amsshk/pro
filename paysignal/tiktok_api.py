@@ -167,6 +167,16 @@ def live_summary(http, token: str, advertiser_id: str, start: str, end: str) -> 
     def bought(m) -> int:
         return int(num(m, "complete_payment")) if state["purchases"] else 0
 
+    def audience(params: dict, metrics: list, what: str) -> tuple:
+        """The country / placement reports. TikTok's audience reports often refuse the purchase metric: that must never
+        mark the whole account as 'purchases not reported', so this has its own fallback and its own flag."""
+        try:
+            return _get(http, token, "report/integrated/get", {**params, "metrics": metrics + ["complete_payment"]}, what), True
+        except TikTokAPIError as e:
+            if "complete_payment" not in str(e) and "metric" not in str(e).lower():
+                raise
+        return _get(http, token, "report/integrated/get", {**params, "metrics": metrics}, what), False
+
     days, a, b = {}, date.fromisoformat(start), date.fromisoformat(end)
     while a <= b:
         piece_end = min(b, a + timedelta(days=MAX_SPAN_DAYS - 1))
@@ -184,9 +194,9 @@ def live_summary(http, token: str, advertiser_id: str, start: str, end: str) -> 
     def breakdown(dim):
         for dims in ([dim], ["advertiser_id", dim]):
             try:
-                d = report({"advertiser_id": advertiser_id, "report_type": "AUDIENCE", "data_level": "AUCTION_ADVERTISER",
-                            "dimensions": dims, "start_date": start, "end_date": end, "page_size": 100},
-                           ["spend", "clicks"], "reading where results came from")
+                d, has_purchases = audience({"advertiser_id": advertiser_id, "report_type": "AUDIENCE", "data_level": "AUCTION_ADVERTISER",
+                                             "dimensions": dims, "start_date": start, "end_date": end, "page_size": 100},
+                                            ["spend", "clicks"], "reading where results came from")
             except TikTokAPIError:
                 continue
             out = {}
@@ -196,7 +206,7 @@ def live_summary(http, token: str, advertiser_id: str, start: str, end: str) -> 
                 if name and name not in ("-", "None"):
                     o = out.setdefault(name, {"name": name, "clicks": 0, "results": 0})
                     o["clicks"] += int(num(m, "clicks"))
-                    o["results"] += bought(m)
+                    o["results"] += int(num(m, "complete_payment")) if has_purchases else 0
             return sorted(out.values(), key=lambda x: (-x["results"], -x["clicks"]))[:6]
         return []
     # every campaign in the account (made in ProAds or in TikTok Ads Manager), with its spend in the period

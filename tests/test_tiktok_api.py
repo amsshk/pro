@@ -295,3 +295,29 @@ def test_home_counts_only_campaigns_really_on_in_tiktok(app):
     st.tiktok_api_http.live = {}                                                    # TikTok answers nothing: keep what we know
     assert st.sync_tiktok_status("shop", force=True) == {}
     assert dict(st.store.db.execute("SELECT campaign_id, status FROM tiktok_launches WHERE client_id='shop'").fetchall())["c1"] == "ACTIVE"
+
+
+def test_audience_report_refusing_purchases_does_not_hide_the_real_purchase_count():
+    """TikTok's country/placement reports can refuse the purchase metric. The account total must still say 1 purchase."""
+    from paysignal import tiktok_api
+
+    class Http:
+        def get(self, url, params=None, headers=None, timeout=None):
+            import json
+            metrics = json.loads(params["metrics"]) if isinstance(params.get("metrics"), str) else params.get("metrics")
+            if "campaign/get" in url:
+                return R({"code": 0, "data": {"page_info": {"page": 1, "total_page": 1}, "list": [
+                    {"campaign_id": "c1", "campaign_name": "Perfume", "operation_status": "ENABLE", "secondary_status": "CAMPAIGN_STATUS_ENABLE"}]}})
+            if params.get("report_type") == "AUDIENCE" and "complete_payment" in metrics:
+                return R({"code": 40002, "message": "Invalid metric: complete_payment is not supported for this report"})
+            dim = json.loads(params["dimensions"])
+            vals = {"advertiser_id": "a", "stat_time_day": "2026-11-28 00:00:00", "campaign_id": "c1", "country_code": "AE", "placement": "PLACEMENT_TIKTOK"}
+            m = {"spend": "187.0", "impressions": "13701", "clicks": "63", "conversion": "0", "complete_payment": "1"}
+            return R({"code": 0, "data": {"page_info": {"page": 1, "total_page": 1}, "list": [
+                {"dimensions": {k: vals[k] for k in dim}, "metrics": {k: v for k, v in m.items() if k in metrics}}]}})
+
+    out = tiktok_api.live_summary(Http(), "tok", "a", "2026-11-28", "2026-11-28")
+    assert out["purchases_known"] is True
+    assert sum(d["results"] for d in out["days"].values()) == 1
+    assert out["campaigns"][0]["results"] == 1
+    assert out["countries"][0]["clicks"] == 63 and out["countries"][0]["results"] == 0      # the breakdown itself has no purchases
