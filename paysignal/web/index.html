@@ -4268,7 +4268,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       const list = (title, rows, label) => h("div", { style: "flex:1 1 300px;display:flex;flex-direction:column;gap:12px;min-width:0" }, h("b", {}, title),
         rows.length ? rows.map((x) => {
           const val = x.clicks || 0, max = Math.max(...rows.map((y) => y.clicks || 0), 1);      // bars by clicks; every row shows both
-          return h("div", { class: "hbar" }, h("span", {}, label(x)), h("b", {}, fmt.format(x.clicks || 0) + " clicks · " + fmt.format(x.results || 0) + " purchases"),
+          return h("div", { class: "hbar" }, h("span", {}, label(x)), h("b", {}, fmt.format(x.clicks || 0) + " clicks · " + fmt.format(x.results || 0) + " payments (TikTok pixel)"),
             h("div", { class: "track" }, h("div", { style: "width:" + Math.max(3, Math.round(100 * val / max)) + "%" })));
         }) : h("span", { class: "sub", style: "font-size:13px" }, "Nothing yet."));
       const STATUS = { CAMPAIGN_STATUS_ENABLE: "Active", CAMPAIGN_STATUS_DISABLE: "Off", CAMPAIGN_STATUS_DELETE: "Deleted",
@@ -4278,7 +4278,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       const campList = camps.length ? h("div", { style: "display:flex;flex-direction:column;gap:8px" }, h("b", { style: "font-size:14px" }, "Campaigns in your TikTok account"),
         ...camps.map((c) => h("div", { class: "between", style: "gap:10px;font-size:14px;flex-wrap:wrap" },
           h("span", { style: "min-width:0;overflow-wrap:anywhere" }, c.name),
-          h("span", { style: "display:flex;gap:8px;align-items:center" }, h("span", { class: "small" }, fmt.format(Math.round(c.spend)) + " " + cur + " · " + fmt.format(c.impressions || 0) + " impressions · " + fmt.format(c.clicks || 0) + " clicks · " + fmt.format(c.results) + " purchases"),
+          h("span", { style: "display:flex;gap:8px;align-items:center" }, h("span", { class: "small" }, fmt.format(Math.round(c.spend)) + " " + cur + " · " + fmt.format(c.impressions || 0) + " impressions · " + fmt.format(c.clicks || 0) + " clicks · " + fmt.format(c.results) + " payments (TikTok pixel)"),
             h("span", { class: "badge " + (c.on ? "b-measured" : "b-neutral") }, c.on ? (STATUS[c.status] || "Active") : "Off"))))) : null;
       box.replaceChildren(head, kpis, river(stages), truth, verdict, ...(campList ? [campList] : []),
         h("div", { style: "display:flex;flex-direction:column;gap:6px" }, h("b", { style: "font-size:14px" }, "Purchases per day (TikTok)"), barsByDay(r.dates, r.series.results, r.series.spend, cur)),
