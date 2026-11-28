@@ -57,3 +57,27 @@ def test_different_product_or_offer_gets_its_own_campaign():
     d = br.decide(["AE"], 400, [legacy], "N6")
     assert d["action"] == "create_new_campaign" and "no product recorded" in d["reason"]
     assert br.decide(["AE"], 100, [camp(product=" n6 ")], "N6")["action"] == "create_adgroup_in_existing_campaign"   # same wording, any case
+
+
+def test_builder_follows_tiktok_assistants_starter_setup(app):  # noqa: F811
+    from paysignal import assistant
+    plan = {"name": "x", "optimization": "nonsense", "targeting": {"countries": ["AE", "SA"], "age_min": 40},
+            "ad_sets": [{"name": "UAE", "countries": ["ae"], "ads": []}, {"name": "GCC", "countries": ["SA", "KW", "xx-long"], "ads": []}, {"name": "no countries", "ads": []}]}
+    assistant.tidy_tiktok(plan)
+    assert plan["optimization"] == "purchase"                                    # purchase unless told otherwise
+    assert [s["placements"] for s in plan["ad_sets"]] == ["Automatic"] * 3       # automatic placement
+    assert [s["countries"] for s in plan["ad_sets"]] == [["AE"], ["SA", "KW"], ["AE", "SA"]]       # each ad group its own market
+    assert plan["targeting"]["countries"] == ["AE", "SA", "KW"]                   # the campaign covers them all
+    assert "Automatic Placement" in assistant.SYSTEM_TIKTOK and "UAE only" not in assistant.SYSTEM_TIKTOK.replace("targets the UAE only", "")
+
+
+def test_publish_uses_automatic_placement_and_each_ad_groups_countries(app):  # noqa: F811
+    c, st, ids = setup_publish(app)
+    plan = {**PLAN, "targeting": {"countries": ["AE", "SA"], "age_min": 18}, "daily_budget": 200,
+            "ad_sets": [{"name": "UAE", "budget_share": 0.5, "countries": ["AE"], "ads": PLAN["ad_sets"][0]["ads"][:1]},
+                        {"name": "GCC", "budget_share": 0.5, "countries": ["SA"], "ads": PLAN["ad_sets"][0]["ads"][1:]}]}
+    body = {"plan": plan, "media": {"0-0": f"media:{ids[0]}", "1-0": f"media:{ids[1]}"}, "landing_url": "bynawi.com", "pixel_id": "777", "event": "purchase"}
+    assert c.post("/campaign/shop/publish-tiktok", json=body, headers=H).status_code == 200
+    groups = [b for _, p, b, _ in st.tiktok_api_http.calls if p == "adgroup/create"]
+    assert [g["placement_type"] for g in groups] == ["PLACEMENT_TYPE_AUTOMATIC"] * 2 and all("placements" not in g for g in groups)
+    assert [g["location_ids"] for g in groups] == [["290557"], ["102358"]] and [g["bid_type"] for g in groups] == ["BID_TYPE_NO_BID"] * 2

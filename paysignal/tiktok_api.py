@@ -450,10 +450,11 @@ def publish(http, token: str, advertiser_id: str, plan: dict, videos: dict, land
         for i, s in enumerate(sets):
             share = float(s.get("budget_share") or (1 / max(len(sets), 1)))
             share = share / 100 if share > 1 else share
+            set_countries = [c for c in (s.get("countries") or []) if c in COUNTRY_IDS] or countries         # each ad group may have its own market
             body = {"advertiser_id": advertiser_id, "campaign_id": created["campaign_id"],
                     "adgroup_name": str(s.get("name") or f"Ad group {i + 1}")[:500], "promotion_type": "WEBSITE",
-                    "placement_type": "PLACEMENT_TYPE_NORMAL", "placements": ["PLACEMENT_TIKTOK"],
-                    "location_ids": [COUNTRY_IDS[c] for c in countries], "pixel_id": pixel_id,
+                    "placement_type": "PLACEMENT_TYPE_AUTOMATIC",          # TikTok's own advice: let it find the buyers
+                    "location_ids": [COUNTRY_IDS[c] for c in set_countries], "pixel_id": pixel_id,
                     "optimization_goal": "CONVERT", "optimization_event": EVENTS[event], "billing_event": "OCPM",
                     "bid_type": "BID_TYPE_NO_BID", "budget_mode": "BUDGET_MODE_DAY", "budget": round(total * share, 2),
                     "schedule_type": "SCHEDULE_FROM_NOW",

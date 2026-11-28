@@ -100,13 +100,19 @@ SYSTEM_CAMPAIGN = (
 
 SYSTEM_TIKTOK = (
     "You are a TikTok campaign BUILDER, not an analyst. Output the execution spec only: what to build, nothing about why. "
-    "Plan a TikTok campaign (TikTok placement only, website conversions) for this business. It will be published as written.\n"
+    "Plan a TikTok campaign (Sales objective, Website destination, Automatic Placement) for this business, set up the way TikTok's own Ad Assistant recommends for a store that wants purchases. It will be published as written.\n"
     "Rules:\n"
     "- Build EXACTLY what the notes ask. If the notes give a number of campaigns, ad groups, ads or videos, a budget, a bid "
     "method, an audience or an age range, use them as written and add nothing: no extra ads, angles or audiences. Only "
-    "when the notes say nothing: ONE ad group for new buyers (all the budget, broad targeting; a second ad group only for "
-    "retargeting, with a bigger budget, and its name must start with 'RT') and 3-5 clearly different ads, plus the "
-    "business's best organic posts as Spark Ads when they exist (source_post_id).\n"
+    "when the notes say nothing, use TikTok's recommended starter setup: ONE campaign, broad targeting, Maximum Delivery, Automatic "
+    "Placement, and: (a) AD GROUPS: 1 or 2 only. Two ad groups when the countries are UAE plus other GCC countries AND the daily budget can "
+    "fund both (each ad group needs about 10 x the cost per paid order in cost_per_paid_order_from_proads_campaigns; with no such figure, "
+    "two ad groups only if the daily budget is at least 2 x TikTok's minimum): first ad group 'UAE' with countries [\"AE\"], second 'GCC' with the "
+    "other countries. Otherwise ONE ad group, and when the budget is limited it targets the UAE only (reduce the ad groups before "
+    "underfunding any). Split the GCC further only if the notes ask. Give every ad group its own 'countries'. A retargeting ad group only "
+    "when the notes ask (its name starts with 'RT'). (b) 3-5 ads in each ad group, clearly different concepts, using these angles: a "
+    "product-focused video, a hook-led problem/solution video, a UGC or testimonial-style video, an offer/benefit angle, a "
+    "luxury-brand storytelling angle. Never many weak variants. Plus the business's best organic posts as Spark Ads when they exist (source_post_id).\n"
     "- product_focus: the ONE product or collection these ads sell, in 1-4 words (e.g. 'N°6 Extrait', 'Gift sets', 'All perfumes' "
     "when the ads show the whole range). offer: the offer in 1-4 words (e.g. 'Free delivery', '20% off') or 'none'. Keep them "
     "the same wording every time for the same product or offer. A new audience, bid or budget test is a new ad group; only a "
@@ -119,8 +125,8 @@ SYSTEM_TIKTOK = (
     "video_brief = creative direction, what the video shows; call_to_action one of SHOP_NOW, ORDER_NOW, LEARN_MORE. "
     "Native TikTok style, no TV-ad tone. When the data has the price, free delivery or instalments (Tabby/Tamara), put "
     "them in the first seconds or the caption.\n"
-    "- optimization: 'purchase' if the notes ask for purchases; otherwise 'purchase' when the business has about 20+ "
-    "verified purchases a week or the daily budget is at least budget_needed_for_learning in the data, else 'checkout'.\n"
+    "- optimization: always 'purchase' (the store's tracking works), unless the notes name another event.\n"
+    "- targeting: broad. age_min 18 unless the notes say otherwise; no gender split, no layered interests (interests empty unless the notes name some). "
     "- bid_strategy: 'Maximum Delivery' with no bid cap and no cost cap, unless the notes say otherwise. Never put a "
     "target CPA or cost cap in the setup.\n"
     "- If the data has market_research (web research per country), use it to choose audience, interests, creative direction "
@@ -140,7 +146,7 @@ SYSTEM_TIKTOK = (
     '"optimization": "purchase" or "checkout" or "add_to_cart", "bid_strategy": str, "daily_budget": number, '
     '"currency": str, "rationale": "", "product_focus": str, "offer": str, "targeting": {"countries": [two-letter codes], "age_min": number}, '
     '"ad_sets": [{"name": str, "audience": "broad" or "interest" or "retargeting", "interests": [str], '
-    '"budget_share": number, "placements": "TikTok", '
+    '"budget_share": number, "placements": "Automatic", "countries": [two-letter codes], '
     '"ads": [{"source_post_id": str or null, "format": "video", "hook": str, "video_brief": str, '
     '"primary_text": str, "headline": str, "call_to_action": str, "why": ""}]}], '
     '"organic_plan": [], "tests": [], "kill_rules": [], "what_to_watch": [], "notes": [str]}'
@@ -238,8 +244,15 @@ def tidy_tiktok(plan: dict) -> dict:
     except (TypeError, ValueError):
         age_min = 18
     plan["targeting"] = {"countries": countries[:10], "age_min": max(18, min(age_min, 25))}
+    union = []
+    for s_ in plan.get("ad_sets") or []:         # each ad group has its own countries; the campaign covers them all
+        mine = [c.upper() for c in s_.get("countries") or [] if isinstance(c, str) and len(c) == 2][:10]
+        s_["countries"] = mine or countries[:10]
+        union += [c for c in s_["countries"] if c not in union]
+    if union:
+        plan["targeting"]["countries"] = union[:10]
     for s in plan.get("ad_sets") or []:
-        s["placements"] = "TikTok"
+        s["placements"] = "Automatic"
         for ad in s.get("ads") or []:
             cta = str(ad.get("call_to_action") or "").upper().replace(" ", "_")
             ad["call_to_action"] = {"BUY_NOW": "SHOP_NOW"}.get(cta, cta) if cta in ("SHOP_NOW", "ORDER_NOW", "LEARN_MORE", "BUY_NOW") else "SHOP_NOW"
@@ -257,7 +270,7 @@ def tidy_tiktok(plan: dict) -> dict:
             ad["why"] = ""
             ad["video_brief"] = str(ad.get("video_brief") or "")[:280]
             ad["hook"] = str(ad.get("hook") or "")[:40]
-        s_keep = ("name", "audience", "interests", "budget_share", "placements", "ads")
+        s_keep = ("name", "audience", "interests", "budget_share", "placements", "countries", "ads")
         for k in [k for k in s if k not in s_keep]:
             del s[k]
         ad_keep = ("source_post_id", "format", "hook", "video_brief", "primary_text", "headline", "call_to_action", "why")
