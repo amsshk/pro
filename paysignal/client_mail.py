@@ -10,7 +10,7 @@ import html
 import time
 
 KINDS = ("orders", "weekly", "live", "paused", "renews", "plan_started", "payment_failed", "plan_ended", "receipt", "welcome", "connected", "news",
-         "tt_balance", "tt_learning_on", "tt_learning_off", "tt_learning_done")
+         "comeback_1", "comeback_2", "comeback_3", "tt_balance", "tt_learning_on", "tt_learning_off", "tt_learning_done")
 
 
 class ClientMailStore:
@@ -36,6 +36,31 @@ class ClientMailStore:
         now = int(time.time())
         self.mark("*", "installed", tag)
         return now
+
+
+# Sign-ups who haven't finished setting up get up to three emails: after 1, 3 and 7 days (days since sign-up: from, to).
+COMEBACK = (("comeback_1", 1, 3), ("comeback_2", 3, 7), ("comeback_3", 7, 14))
+
+
+def next_step(store_connected: bool, ads_connected: bool, has_campaign: bool):
+    """The one thing left to do, or None when setup is finished."""
+    if not store_connected:
+        return "store"
+    if not ads_connected:
+        return "ads"
+    if not has_campaign:
+        return "campaign"
+    return None
+
+
+def comeback_due(age_days: float, step, paid: bool):
+    """Which come-back email fits a sign-up this old (None when done, paid, too new or too old)."""
+    if step is None or paid:
+        return None
+    for kind, lo, hi in COMEBACK:
+        if lo <= age_days < hi:
+            return kind
+    return None
 
 
 def money(amount: float, currency: str) -> str:
@@ -163,6 +188,27 @@ def render(kind: str, name: str, d: dict, app_url: str) -> tuple[str, str, str]:
         body = ["Campaigns made through ProAds are paused and new ones can't be published.",
                 "Sales tracking and sending real purchases to Meta and TikTok keep working for free. Add a plan any time to run ads again."]
         button = "Add a plan"
+    elif kind in ("comeback_1", "comeback_2", "comeback_3"):
+        step = d.get("step") or "store"
+        what = {"store": ("Connect your store", "upload", "Connect your store (Shopify) so ProAds sees your real paid orders."),
+                "ads": ("Connect your ad account", "upload", "Connect your TikTok or Facebook ad account so ProAds can send your real sales and build campaigns."),
+                "campaign": ("Build your first campaign", "assistant", "Build your first campaign: pick Fully automated and ProAds does it for you, switched off until you press Go live.")}[step]
+        button, path_, todo = what
+        if kind == "comeback_1":
+            subject = f"{name}: one step left to start with ProAds"
+            lead = "You're one step away from your first results."
+            body = [todo, "It takes a few minutes. Your account is ready and nothing spends until you say so."]
+        elif kind == "comeback_2":
+            subject = f"{name}: your ProAds setup is waiting"
+            lead = "Your ProAds setup is still waiting."
+            body = [todo, "Once it's done, ProAds sends only real paid sales to Meta and TikTok, so your ads learn who actually buys."]
+        else:
+            subject = f"{name}: need a hand with ProAds?"
+            lead = "Can we help you get started?"
+            body = [todo, "If something is unclear or not working, just reply to this email and we'll sort it out with you."]
+        why = "You get this because you signed up for ProAds and haven't finished setting up. Reply STOP and we won't email you about it again."
+        text, page = _page(name, lead, body, app_url, button=button, why=why, path=path_)
+        return subject, text, page
     elif kind == "tt_balance":
         subject = f"{name}: TikTok ads stopped, balance is too low"
         lead = "Your TikTok ads stopped: not enough balance."
@@ -206,6 +252,7 @@ def sample(kind: str) -> dict:
         "payment_failed": {"amount": 299.0, "currency": "AED"},
         "plan_ended": {},
         "welcome": {}, "connected": {"platform": "Shopify"},
+        "comeback_1": {"step": "store"}, "comeback_2": {"step": "ads"}, "comeback_3": {"step": "campaign"},
         "news": {"title": "How to read your TikTok results", "summary": "Three numbers that matter.", "url": "https://pro.ezdevsoft.net/news"},
         "receipt": {"amount": 299.0, "currency": "AED", "number": "PROADS-0001", "what": "ProAds Pro, monthly",
                     "date": "28 Nov 2026", "url": "https://invoice.stripe.com/i/sample", "pdf": ""},

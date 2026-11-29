@@ -44,6 +44,7 @@ EMAIL_TEXT = {
     "plan_ended": "your plan ended",
     "receipt": "your receipt",
     "welcome": "welcome to ProAds",
+    "comeback": "a reminder to finish setting up",
     "connected": "a connection is ready",
     "news": "ProAds news",
 }

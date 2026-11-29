@@ -3274,6 +3274,41 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                 log.exception("plan reminder failed for %s", cid)
     state.plan_mails_all = plan_mails_all
 
+    def comeback_mails_all() -> None:
+        """Sign-ups that haven't finished setting up (store, ad account, first campaign): a reminder after 1, 3 and 7 days."""
+        if not mailer.available():
+            return
+        with state.lock:
+            rows = state.store.db.execute("SELECT client_id, created_at FROM accounts WHERE created_at >= datetime('now', '-14 days')").fetchall()
+        now = time.time()
+        for cid, created in rows:
+            try:
+                if is_admin(cid) or not state.known(cid):
+                    continue
+                age = (now - datetime.strptime(created, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()) / 86400
+                with state.lock:
+                    db = state.store.db
+                    def has(sql):
+                        try:
+                            return bool(db.execute(sql, (cid,)).fetchone())
+                        except Exception:
+                            return False
+                    store_ok = has("SELECT 1 FROM shopify_shops WHERE client_id=?") or has("SELECT 1 FROM payments WHERE client_id=? AND kind='purchase'")
+                    ads_ok = has("SELECT 1 FROM tiktok_ads_links WHERE client_id=?") or has("SELECT 1 FROM meta_connections WHERE client_id=?")
+                    camp_ok = has("SELECT 1 FROM ad_launches WHERE client_id=?") or has("SELECT 1 FROM tiktok_launches WHERE client_id=?")
+                    paid = state.billing.ads_access(cid)["plan"]
+                    step = client_mail.next_step(store_ok, ads_ok, camp_ok)
+                    kind = client_mail.comeback_due(age, step, paid)
+                    if not kind or state.client_mails.sent(cid, "comeback", kind) or state.client_mails.sent(cid, "comeback_stop", "1"):
+                        continue
+                if deliver_client_mail(cid, kind, {"step": step}):
+                    with state.lock:
+                        state.client_mails.mark(cid, "comeback", kind)
+                    log.info("sent %s email to %s (next step: %s)", kind, cid, step)
+            except Exception:
+                log.exception("come-back email failed for %s", cid)
+    state.comeback_mails_all = comeback_mails_all
+
     NEWS_TOPICS = (
         "Why only real paid orders should train your TikTok and Meta ads",
         "How refunds and unpaid orders confuse ad algorithms",
@@ -3377,6 +3412,17 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             log.info("receipt %s emailed", inv.get("number") or inv["id"])
         else:
             log.warning("receipt %s not sent: %s", inv["id"], why)
+
+    @flask.post("/admin/<admin_id>/comeback-stop")
+    def admin_comeback_stop(admin_id):
+        """A sign-up asked to stop the set-up reminder emails: none are sent to them again."""
+        require_admin(admin_id)
+        cid = str((request.get_json(silent=True) or {}).get("client_id") or "").strip()
+        if not cid or not state.known(cid):
+            abort(404, "Unknown business")
+        with state.lock:
+            state.client_mails.mark(cid, "comeback_stop", "1")
+        return jsonify({"ok": True})
 
     @flask.post("/admin/<admin_id>/resend-receipt")
     def admin_resend_receipt(admin_id):
@@ -7981,7 +8027,7 @@ table{{width:100%;border-collapse:collapse;font-size:14px}}td,th{{text-align:lef
     return flask
 
 
-MAIL_JOBS = ("billing_auto", "order_mails_all", "trial_mail_all", "plan_mails_all", "weekly_mails_all", "tiktok_watch_all", "tiktok_campaigns_all")
+MAIL_JOBS = ("billing_auto", "order_mails_all", "trial_mail_all", "plan_mails_all", "comeback_mails_all", "weekly_mails_all", "tiktok_watch_all", "tiktok_campaigns_all")
 
 
 def _start_worker(state: App, every: int) -> None:
