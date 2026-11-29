@@ -2606,6 +2606,23 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             "No Shopify store is connected to ProAds for this business: these are only orders that arrived by webhook or upload."
         return out
 
+    @flask.get("/shopify-summary/<client_id>")
+    def shopify_summary(client_id):
+        """Shopify orders and money kept for a period (not cut off at ProAds sign-up), for the Tracking page."""
+        state.require_key(client_id)
+        period = request.args.get("period", "")
+        days_n = {"today": 1, "7": 7, "30": 30, "90": 90}.get(period)
+        if days_n:
+            start = (datetime.now(timezone.utc).date() - timedelta(days=days_n - 1)).isoformat()
+            out = shopify_numbers(client_id, start)
+            out.pop("by_source", None)
+            out["start"] = start
+            out["history_limit"] = None
+            return out
+        out = shopify_history(client_id)
+        out["start"] = out.get("first_order")
+        return out
+
     @flask.get("/proads-results/<client_id>")
     def proads_results_view(client_id):
         """Home: only what ProAds did for this business since it signed up (campaigns, spend, paid orders from

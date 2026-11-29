@@ -165,3 +165,17 @@ def test_shopify_totals_cover_every_order_not_only_the_last_30(st):
     assert out["first_order"] == "2026-08-03" and out["last_order"] == (base + timedelta(days=117)).date().isoformat()
     assert sum(m["orders"] for m in out["by_month_utc"]) == 40 and out["by_month_utc"][0]["month"] == "2026-08"
     assert "No Shopify store is connected" in out["history_limit"]            # said plainly: these arrived without a connected store
+
+
+def test_shopify_summary_counts_the_period_not_just_since_signup(st):
+    app, s = st
+    c = app.test_client()
+    now = datetime.now(timezone.utc)
+    s.ingest("shop", [Payment(client_id="shop", source="shopify", external_id="n1", kind="purchase", amount=300.0, currency="AED", occurred_at=now - timedelta(days=2), email="a@x.com"),
+                      Payment(client_id="shop", source="shopify", external_id="n2", kind="purchase", amount=200.0, currency="AED", occurred_at=now - timedelta(days=20), email="b@x.com")])
+    s.store.db.commit()
+    week = c.get("/shopify-summary/shop?period=7", headers=H).json
+    assert week["orders"] == 1 and week["revenue"] == 300.0
+    every = c.get("/shopify-summary/shop", headers=H).json
+    assert every["orders"] == 2 and every["revenue"] == 500.0 and every["first_order"] == (now - timedelta(days=20)).date().isoformat()
+    assert c.get("/shopify-summary/shop").status_code == 401

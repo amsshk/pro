@@ -3549,30 +3549,69 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       k("Last 7 days", fmt.format(r.tiktok_7d || 0), "of ~50 TikTok needs to finish learning"));
   }
 
-  // one compact band above the Shopify orders: money in, money out, profit, purchases sent. Each number says what period it covers.
-  async function moneyBand() {
-    const [au, pr] = await Promise.all([api("/audit/" + cid()).catch(() => null), api("/proads-results/" + cid()).catch(() => null)]);
-    const a = au && au.audit, sh = pr && pr.shopify && pr.shopify.known ? pr.shopify : null;
-    if (!a && !sh && !pr) return null;
-    const cur = (a && a.currency) || (pr && pr.currency) || "";
-    const day = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-    const since = pr && pr.window && pr.window.start ? day(pr.window.start) : "ProAds started";
-    const tile = (label, num, note, hi) => h("div", { class: "kpi" + (hi ? " hi" : "") }, h("span", { class: "label" }, label), h("span", { class: "num" }, num), h("span", { class: "note" }, note));
-    const tiles = [];
-    if (a) tiles.push(tile("Money in", money(a.kept, cur), fmt.format(a.orders) + " paid orders · " + day(a.period.from) + " to " + day(a.period.to) + " · after refunds", true));
-    if (pr && pr.spend != null) tiles.push(tile("Ad spend", money(pr.spend, pr.currency || cur), "since " + since));
-    if (a) tiles.push(a.profit_known === false
-      ? tile("Profit", "–", h("span", {}, h("a", { href: "#/learning" }, "Set your product cost"), " to see it"))
-      : tile("Profit", money(a.real_profit, cur), "after refunds and your product cost"));
-    if (pr && (pr.sent_meta != null || pr.sent_tiktok != null)) tiles.push(tile("Purchases sent",
-      "Meta " + fmt.format(pr.sent_meta || 0) + " · TikTok " + fmt.format(pr.sent_tiktok || 0), "paid orders each platform accepted, since " + since));
-    return tiles.length ? h("section", { class: "kpis", "aria-label": "Money in and out" }, ...tiles) : null;
+  // The Tracking dashboard: everything on one screen, real numbers only. Period picker, status, four numbers, the Shopify orders, health.
+  let trackPeriod = "7";
+  async function trackingTop(rerender) {
+    const P = trackPeriod;
+    const [pr, sh, ot] = await Promise.all([api("/proads-results/" + cid() + "?period=" + P).catch(() => null),
+      api("/shopify-summary/" + cid() + "?period=" + P).catch(() => null), api("/orders-trace/" + cid()).catch(() => null)]);
+    const cur = (pr && pr.currency) || (sh && sh.currency) || "AED";
+    const out = [];
+    const picker = h("select", { "aria-label": "Period", style: "width:auto;min-height:44px", onchange: (e) => { trackPeriod = e.target.value; rerender(); } },
+      [["today", "Today"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["all", "Everything"]].map(([v, l]) => h("option", { value: v, selected: v === P || null }, l)));
+    out.push(h("div", { class: "between", style: "align-items:flex-end" },
+      h("header", {}, h("h1", {}, "Tracking"), h("p", { class: "sub" }, "Your Meta and TikTok performance, in one place.")), picker));
+    // is it working? only what was really sent in the last 7 days
+    const tt = pr ? pr.tiktok_7d || 0 : 0, mt = pr ? pr.meta_7d || 0 : 0;
+    const live = [tt ? "TikTok" : null, mt ? "Meta" : null].filter(Boolean);
+    out.push(h("section", { class: "card", style: "flex-direction:row;align-items:center;gap:14px;flex-wrap:wrap" },
+      h("span", { class: "badge " + (live.length ? "b-measured" : "b-neutral"), style: "font-size:20px;padding:8px 12px" }, live.length ? "✓" : "!"),
+      h("div", { style: "flex:1 1 240px" }, h("b", { style: "font-size:18px" }, live.length ? "Tracking is active" : "Nothing was sent in the last 7 days"),
+        h("p", { class: "sub", style: "margin:4px 0 0;font-size:14px" }, live.length
+          ? "Orders are being sent to " + live.join(" and ") + " automatically." + (live.length < 2 ? " " + (tt ? "Meta" : "TikTok") + " received none this week." : "")
+          : h("span", {}, "Check the connections under ", h("a", { href: "#/upload" }, "Connect"), "."))),
+      h("div", { style: "display:flex;gap:8px" }, h("span", { class: "badge " + (tt ? "b-measured" : "b-neutral") }, (tt ? "✓ " : "– ") + "TikTok"), h("span", { class: "badge " + (mt ? "b-measured" : "b-neutral") }, (mt ? "✓ " : "– ") + "Meta"))));
+    // the four numbers
+    const kpi = (label, num, note, hi) => h("div", { class: "kpi" + (hi ? " hi" : "") }, h("span", { class: "label" }, label), h("span", { class: "num" }, num), h("span", { class: "note" }, note));
+    const shopOrders = sh ? fmt.format(sh.orders) : "–";
+    const tiles = [
+      kpi("Orders", shopOrders, sh ? money(sh.revenue, cur).concat([" kept after refunds"]) : "Shopify numbers aren't available yet", true),
+      kpi("Ad spend", pr && pr.spend != null ? money(pr.spend, cur) : "–", pr && pr.spend != null ? "on the campaigns ProAds built" : "not readable yet"),
+      kpi("Meta purchases", pr ? fmt.format(pr.sent_meta || 0) : "–", pr && pr.meta_sent_total ? "accepted by Meta" + (pr.meta_sent_total > pr.sent_meta ? " · " + (pr.meta_sent_total - pr.sent_meta) + " not accepted" : "") : "nothing sent to Meta yet"),
+      kpi("TikTok purchases", pr ? fmt.format(pr.sent_tiktok || 0) : "–", pr && pr.tiktok_sent_total ? "accepted by TikTok" + (pr.tiktok_sent_total > pr.sent_tiktok ? " · " + (pr.tiktok_sent_total - pr.sent_tiktok) + " not accepted" : "") : "nothing sent to TikTok yet")];
+    out.push(h("section", { class: "kpis", "aria-label": "Key numbers" }, ...tiles));
+    if (sh && sh.history_limit) out.push(h("p", { class: "small", style: "margin:-6px 0 0" }, sh.history_limit));
+    // the Shopify orders
+    if (ot && ot.orders && ot.orders.length) {
+      const shop = ot.orders.filter((o) => o.source === "shopify");
+      const rows = (shop.length ? shop : ot.orders).slice(0, 10);
+      const tag = (v, reason) => h("span", { class: "badge " + (v === "accepted" || v === "sent" ? "b-measured" : v === "waiting" || v === "not connected" ? "b-neutral" : "b-loss"), title: reason || "" },
+        v === "accepted" || v === "sent" ? "✓ " + (v === "sent" ? "sent" : "accepted") : v);
+      out.push(h("section", { class: "card" }, h("div", { class: "between" }, h("h2", {}, "Recent orders"), srcTag("shop")),
+        h("p", { class: "sub", style: "margin:0;font-size:13px" }, "Latest " + rows.length + " orders and whether each one reached Meta and TikTok. Hover a refused one for the reason."),
+        h("div", { style: "overflow-x:auto" }, h("table", {},
+          h("thead", {}, h("tr", {}, ["Date", "Order", "Amount", "Paid with", "Source", "Sent to Meta", "Sent to TikTok"].map((t) => h("th", { scope: "col" }, t)))),
+          h("tbody", {}, rows.map((o) => h("tr", {},
+            h("td", { style: "white-space:nowrap" }, new Date(o.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
+            h("td", {}, "#" + o.order),
+            h("td", { style: "white-space:nowrap" }, fmt.format(Math.round(o.amount)) + " " + o.currency + (o.refunded ? " (refunded " + fmt.format(Math.round(o.refunded)) + ")" : "")),
+            h("td", {}, o.payment || "–"), h("td", {}, o.from_ad || "–"),
+            h("td", {}, tag(o.meta)), h("td", {}, tag(o.tiktok, o.tiktok_reason)))))))));
+    }
+    // health of each platform, only where something was actually sent
+    const hp = pr && pr.health ? [["TikTok", pr.tiktok_sent_total], ["Meta", pr.meta_sent_total]].filter(([n, c]) => c && pr.health[n]) : [];
+    if (hp.length) out.push(h("section", { class: "card" }, h("h2", {}, "Your performance"),
+      h("div", { style: "display:flex;gap:12px;flex-wrap:wrap" }, hp.map(([n]) => {
+        const x = pr.health[n];
+        return h("div", { class: "adset", style: "flex:1 1 240px;gap:6px" }, h("span", { class: "small", style: "text-transform:uppercase;letter-spacing:.06em" }, n),
+          h("b", { style: "font-size:28px;font-family:var(--head)" }, x.score + "%"), h("b", {}, x.label), h("span", { class: "small" }, x.tip));
+      }))));
+    return out;
   }
 
   // ---------- Meta Learning Accelerator ----------
   async function viewLearning() {
-    const head = h("header", {}, h("h1", {}, "Tracking"),
-      h("p", { class: "sub" }, "What reached Meta and TikTok, how well it matches, and the difference it made."));
+    const head = h("header", {}, h("h1", {}, "Tracking"), h("p", { class: "sub" }, "Your Meta and TikTok performance, in one place."));
     root.replaceChildren(layout("#/learning", [head, loading("Checking with Meta…")]));
     let d;
     let dv = null;
@@ -3580,29 +3619,12 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     const sg = d.signals || {};
     const ago = (t) => { if (!t) return "never"; const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; };
     const k = (label, v, note, color) => h("div", { class: "ek" }, h("span", { class: "label" }, label), h("b", { style: color ? "color:" + color : "" }, v), note ? h("span", { class: "small" }, note) : null);
-    const blocks = [head];
-    try { const mb = await moneyBand(); if (mb) blocks.push(mb); } catch (e) {}          // the summary comes first, the orders it adds up come right under it
+    const blocks = [];
+    try { blocks.push(...await trackingTop(viewLearning)); } catch (e) { blocks.push(head); }
     const extras = [];
     try { const ib = await impactCard(); if (ib) extras.push(ib); } catch (e) {}          // Impact lives here, next to the tracking it measures
     try { const tb = await tiktokDeliveryCard(); if (tb) extras.push(tb); } catch (e) {}
-    try {
-      const ot = await api("/orders-trace/" + cid());
-      if (ot.orders.length) {
-        const tag = (v, reason) => h("span", { class: "badge " + (v === "accepted" || v === "sent" ? "b-measured" : v === "waiting" ? "b-neutral" : v === "not connected" ? "b-neutral" : "b-loss"), title: reason || "" },
-          v === "accepted" || v === "sent" ? "✓ " + (v === "sent" ? "sent" : "accepted") : v === "rejected" ? "rejected" : v);
-        blocks.push(h("section", { class: "card" }, h("div", { class: "between" }, h("h2", {}, "Recent orders"), srcTag("shop")),
-          h("p", { class: "sub", style: "margin:0;font-size:13px" }, "What happened to each order: paid, refunded, sent to Meta and TikTok. Hover a rejected one for the reason."),
-          h("div", { style: "overflow-x:auto" }, h("table", {},
-            h("thead", {}, h("tr", {}, ["When", "Order", "Amount", "Paid with", "Came from", "Sent to Meta (FB + IG)", "Sent to TikTok"].map((t) => h("th", { scope: "col" }, t)))),
-            h("tbody", {}, ot.orders.map((o) => h("tr", {},
-              h("td", { style: "white-space:nowrap" }, new Date(o.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })),
-              h("td", {}, "…" + o.order),
-              h("td", { style: "white-space:nowrap" }, fmt.format(Math.round(o.amount)) + " " + o.currency + (o.refunded ? " (refunded " + fmt.format(Math.round(o.refunded)) + ")" : "")),
-              h("td", {}, o.payment || "–"), h("td", {}, o.from_ad || "–"),
-              h("td", {}, tag(o.meta)), h("td", {}, tag(o.tiktok, o.tiktok_reason)))))))));
-      }
-    } catch (e) {}
-    if (extras.length) blocks.push(h("h2", { style: "margin:8px 0 -4px;font-size:18px" }, "How it's working"), ...extras);       // the full cards, under the orders
+    if (extras.length) blocks.push(h("h2", { style: "margin:8px 0 -4px;font-size:18px" }, "More detail"), ...extras);
     const alertBox = (a) => h("div", { class: a.level === "bad" ? "result err" : "result", role: a.level === "bad" ? "alert" : null },
       h("span", {}, h("b", {}, a.text), a.fix ? h("span", { style: "display:block;margin-top:4px" }, "Fix: " + a.fix) : null));
     if (d.admin) {
