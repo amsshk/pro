@@ -686,6 +686,7 @@ def adgroups(http, token: str, advertiser_id: str) -> list[dict]:
             out.append({"id": str(g.get("adgroup_id") or ""), "name": g.get("adgroup_name") or "",
                         "campaign": g.get("campaign_name") or "", "status": str(g.get("secondary_status") or ""),
                         "skip_learning": bool(g.get("skip_learning_phase")), "created": g.get("create_time") or "",
+                        "budget_mode": str(g.get("budget_mode") or ""),
                         "promote": str(g.get("campaign_name") or "").startswith("promote_")})
         if page >= int((d.get("page_info") or {}).get("total_page") or 1) or page >= 10:
             break

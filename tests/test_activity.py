@@ -179,3 +179,30 @@ def test_shopify_summary_counts_the_period_not_just_since_signup(st):
     every = c.get("/shopify-summary/shop", headers=H).json
     assert every["orders"] == 2 and every["revenue"] == 500.0 and every["first_order"] == (now - timedelta(days=20)).date().isoformat()
     assert c.get("/shopify-summary/shop").status_code == 401
+
+
+def test_a_daily_budget_that_was_spent_is_not_a_problem_but_a_total_budget_is():
+    g = lambda mode: {"id": "1", "name": "AG", "campaign": "C", "status": "ADGROUP_STATUS_BUDGET_EXCEED", "budget_mode": mode}
+    assert ads_watch.problems([g("BUDGET_MODE_DAY")]) == []                     # spent today's budget: it starts again tomorrow
+    assert ads_watch.problems([g("BUDGET_MODE_TOTAL")])[0]["text"].startswith("stopped")
+    assert ads_watch.problems([g("")])[0]["text"].startswith("stopped")         # budget type unknown: keep saying so, never guess it away
+    assert ads_watch.problems([{**g("BUDGET_MODE_DAY"), "status": "ADGROUP_STATUS_BALANCE_EXCEED"}])[0]["billing"] is True    # an empty balance always counts
+
+
+def test_a_fixed_problem_stops_looking_like_an_alert_and_the_feed_has_a_period(st):
+    import time
+    app, s = st
+    c = app.test_client()
+    s.activity.log("shop", "tt_problem", 'TikTok shows the ad group "Perfume" (Camp) as stopped: its daily or total budget is used up.', "1:x:2026-11-28")
+    s.ads_cache[("ttgroups", "shop")] = (time.time(), [])                          # checked just now: nothing wrong
+    items = c.get("/activity/shop", headers=H).json["items"]
+    line = [i for i in items if "Perfume" in i["text"]][0]
+    assert line["kind"] == "kept" and "isn't showing that any more" in line["text"]
+    s.ads_cache[("ttgroups", "shop")] = (time.time(), [{"adgroup": "Perfume", "campaign": "Camp", "text": "stopped: its daily or total budget is used up", "billing": False, "id": "1"}])
+    assert [i for i in c.get("/activity/shop", headers=H).json["items"] if "Perfume" in i["text"]][0]["kind"] == "problem"      # still true: still an alert
+    now = datetime.now(timezone.utc)
+    s.ingest("shop", [Payment(client_id="shop", source="shopify", external_id="old", kind="purchase", amount=50.0, currency="AED", occurred_at=now - timedelta(days=40), email="a@x.com")])
+    s.tiktok.db.execute("INSERT INTO tiktok_delivered (client_id, pixel_code, event_id, sent_at, status, reason) VALUES ('shop','px','old1',?, 'accepted', NULL)", (int((now - timedelta(days=40)).timestamp()),))
+    s.tiktok.db.commit()
+    assert c.get("/activity/shop?period=30", headers=H).json["counts"]["tiktok_accepted"] == 0
+    assert c.get("/activity/shop", headers=H).json["counts"]["tiktok_accepted"] == 1

@@ -4792,11 +4792,12 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       h("div", { class: "dlpop" }, dlBtn("pdf", "PDF report"), dlBtn("xlsx", "Excel (.xlsx)"), dlBtn("csv", "CSV (orders)")));
     root.replaceChildren(layout(here, [
       h("header", { class: "between homehead", style: "align-items:flex-end;flex-wrap:wrap;gap:12px" },
-        h("div", {}, h("h1", {}, "Home"), h("p", { class: "sub" }, "What ProAds did for " + (status ? status.name : "you")))),
+        h("div", {}, h("h1", {}, "Home"), h("p", { class: "sub" }, "What ProAds did for " + (status ? status.name : "you"))),
+        asHome ? periods : null),
       body]));
     let d, al = null, act = null;
     try { [d, al, act] = await Promise.all([api("/dashboard/" + cid() + "?period=" + encodeURIComponent(homePeriod)), api("/alerts/" + cid()).catch(() => null),
-                                            api("/activity/" + cid()).catch(() => null)]); }
+                                            api("/activity/" + cid() + "?period=" + encodeURIComponent(homePeriod)).catch(() => null)]); }
     catch (e) { if (e.message !== "signed out") body.replaceChildren(errorCard(e.message)); return; }
     const cur = d.currency;
     const sentHost = h("div", {});
@@ -4880,22 +4881,23 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       draw();
       return;
     }
-    const adsBox = await adsSection(homePeriod), fcBox = null, lk = null, leadsBox = null;
+    const fcBox = null, lk = null, leadsBox = null;
     const impactBox = null;                                   // shown on Tracking, not repeated here
     const leakNote = lk && lk.leaks && lk.leaks.length ? h("a", { href: "#/audit", class: "result err", style: "text-decoration:none;color:inherit" },
       h("span", {}, h("b", {}, "Money leaks: "), (lk.measured_per_month ? "about " + fmt.format(Math.round(lk.measured_per_month)) + " " + lk.currency + " a month measured" : "")
         + (lk.at_stake_per_month ? (lk.measured_per_month ? ", " : "") + "up to " + fmt.format(Math.round(lk.at_stake_per_month)) + " " + lk.currency + " more at stake" : "")
         + ". Biggest: " + lk.leaks[0].title + "."), h("span", { class: "ok" }, "See all →")) : null;
     const more = h("details", { class: "morebox", open: moreOpen || null },
-      h("summary", { style: "cursor:pointer;font-weight:600;font-size:16px;padding:12px 0" }, "Your numbers: ad results, sales and ad platforms"),
+      h("summary", { style: "cursor:pointer;font-weight:600;font-size:16px;padding:12px 0" }, "Your numbers: sales"),
       h("div", { style: "display:flex;flex-direction:column;gap:24px;margin-top:8px" },
-        h("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%" }, periods, download), hero,
+        h("div", { style: "display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%" }, download), hero,
         h("h2", { style: "font-size:20px;margin:8px 0 -8px" }, "Sales (all channels)"), strip,
         h("section", { class: "card", "aria-label": "Chart" },
           h("div", { class: "between" }, h("h2", {}, label + " over time"),
             h("div", { style: "display:flex;gap:14px" }, h("span", { class: "key" }, h("i"), "This period"), h("span", { class: "key" }, h("i", { class: "prev" }), "Previous period"))),
           chartHost, extra),
-        adsBox, sentHost));
+        h("p", { class: "small", style: "margin:0" }, "Ad spend, clicks and purchases from ads are on ", h("a", { href: "#/learning" }, "Tracking"), "."),
+        sentHost));
     body.replaceChildren(...[adsBanner(d.ads_access)].filter(Boolean), ...activityBlocks(act), more);
     more.addEventListener("toggle", () => { moreOpen = more.open; if (more.open) draw(); });          // the chart is measured when it becomes visible
     draw();

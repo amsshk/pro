@@ -2760,6 +2760,11 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             tz = ZoneInfo("Asia/Dubai")
         day = lambda ts: datetime.fromtimestamp(ts, tz).date().isoformat()
         plural = lambda n, w: f"{n:,} {w}" + ("" if n == 1 else "s")
+        n_days = {"today": 1, "7": 7, "30": 30, "90": 90, "365": 365}.get(request.args.get("period", ""))
+        cutoff = 0
+        if n_days:                                                      # from the start of the local day, n_days back
+            first_day = datetime.now(tz).date() - timedelta(days=n_days - 1)
+            cutoff = int(datetime(first_day.year, first_day.month, first_day.day, tzinfo=tz).timestamp())
         items, counts = [], {}
         with state.lock:
             db = state.store.db
@@ -2774,6 +2779,11 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             bad = (state.ads_cache.get(("ttgroups", client_id)) or (0, []))
             bal_mail = db.execute("SELECT sent_at FROM client_mails WHERE client_id=? AND kind='tt_balance' ORDER BY sent_at DESC LIMIT 1",
                                   (client_id,)).fetchone()
+        tt = [r for r in tt if r[0] >= cutoff]
+        meta = [r for r in meta if r[0] >= cutoff]
+        mails = [r for r in mails if r[1] >= cutoff]
+        tt_l = [l for l in tt_l if (l.get("created_at") or 0) >= cutoff]
+        logged = [x for x in logged if x["at"] >= cutoff]
         grp: dict = {}
         for at, status, reason, eid in tt:                              # sales sent to TikTok, one line per day and outcome
             if "refund" in str(eid) and status != "refunded":
@@ -2816,8 +2826,13 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         for (d, kind), g in mgrp.items():
             what = activity.EMAIL_TEXT[kind]
             items.append({"at": g["at"], "kind": "email", "text": f"Emailed you: {what}" + (f" ({g['n']} emails)." if g["n"] > 1 else ".")})
+        checked_now = bad[0] and time.time() - bad[0] < 3600
+        still = [(b["adgroup"], b["text"]) for b in bad[1]] if checked_now else []
         for x in logged:
-            items.append({"at": x["at"], "kind": "problem" if x["kind"] in ("tt_problem", "tt_campaign") else "kept", "text": x["text"]})
+            kind, text = "problem" if x["kind"] in ("tt_problem", "tt_campaign") else "kept", x["text"]
+            if x["kind"] == "tt_problem" and checked_now and not any(f'"{a}"' in text and t in text for a, t in still):
+                kind, text = "kept", text.replace("TikTok shows", "TikTok showed", 1) + " It isn't showing that any more."      # fixed: no longer an alarm
+            items.append({"at": x["at"], "kind": kind, "text": text})
         items.sort(key=lambda x: -x["at"])
         counts = {
             "tiktok_accepted": sum(g["n"] for (d, k), g in grp.items() if k == "accepted"),

@@ -64,6 +64,10 @@ def problems(groups: list[dict]) -> list[dict]:
     out = []
     for g in groups:
         d = describe(g.get("status") or "")
+        # An ad group on a DAILY budget that has spent it is working as designed: it starts again tomorrow. Not a problem.
+        if d and "BUDGET_EXCEED" in str(g.get("status") or "").upper() and "CAMPAIGN" not in str(g.get("status") or "").upper() \
+                and g.get("budget_mode") == "BUDGET_MODE_DAY":
+            continue
         if d:
             out.append({"adgroup": g.get("name") or "", "campaign": g.get("campaign") or "", "text": d[0], "billing": d[1], "id": g.get("id") or ""})
     return out
