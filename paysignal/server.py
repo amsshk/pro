@@ -47,7 +47,7 @@ from .connectors import parse_csv, parse_shopify_webhook, parse_stripe_event
 from .connectors.shopify import verify_hmac
 from .connectors.stripe import verify_signature
 from .engine import Engine
-from . import activity, ai_access, oauth_mcp, ads_watch, affiliates, builder_rules, audience_sync, checklink, proads_results, trial_mail, client_mail, audiences, digest, followups, impact, leads, results, export, growth, mailer, news, shopify_app, tiktok, tiktok_api, whatsapp, windsor
+from . import activity, ai_access, oauth_mcp, ads_watch, affiliates, builder_rules, audience_sync, checklink, console, proads_results, trial_mail, client_mail, audiences, digest, followups, impact, leads, results, export, growth, mailer, news, shopify_app, tiktok, tiktok_api, whatsapp, windsor
 from .identity import hash_phone, normalize_phone
 from .accounts import AccountStore, Limiter, check_password, hash_password, validate_signup
 from .ai import MetaAI
@@ -6733,6 +6733,23 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         with state.lock:
             rows = state.revenue.all()
             return state.partners.report(code, rows, lambda c: state.billing.active(c))
+
+    @flask.get("/admin/<admin_id>/console/summary")
+    def admin_console_summary(admin_id):
+        """One read-only summary of ProAds for the EzDevSoft admin console.
+
+        Admin only, reads only ProAds' own data, and knows nothing about any other
+        product: the console does the joining. See CONSOLE_CONTRACT.md in proDrop.
+        """
+        require_admin(admin_id)
+        with state.lock:
+            rows = state.revenue.all()
+            accounts = state.accounts.overview()
+            ids = {a["client_id"] for a in accounts} | set(state.clients)
+            ids.discard(admin_id)
+            paying = {cid: state.billing.active(cid) for cid in ids} if billing.available() else {}
+            access = {cid: state.billing.ads_access(cid) for cid in ids}
+        return console.summary(rows, accounts, access, paying)
 
     @flask.get("/admin/<admin_id>/partners")
     def admin_partners(admin_id):
