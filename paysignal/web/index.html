@@ -3582,7 +3582,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     const k = (label, v, note, color) => h("div", { class: "ek" }, h("span", { class: "label" }, label), h("b", { style: color ? "color:" + color : "" }, v), note ? h("span", { class: "small" }, note) : null);
     const blocks = [head];
     try { const mb = await moneyBand(); if (mb) blocks.push(mb); } catch (e) {}          // the summary comes first, the orders it adds up come right under it
-    const extras = [];                                                                    // the detailed cards wait behind one line instead of crowding the page
+    const extras = [];
     try { const ib = await impactCard(); if (ib) extras.push(ib); } catch (e) {}          // Impact lives here, next to the tracking it measures
     try { const tb = await tiktokDeliveryCard(); if (tb) extras.push(tb); } catch (e) {}
     try {
@@ -3602,8 +3602,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
               h("td", {}, tag(o.meta)), h("td", {}, tag(o.tiktok, o.tiktok_reason)))))))));
       }
     } catch (e) {}
-    if (extras.length) blocks.push(h("details", { class: "card", style: "display:flex;flex-direction:column;gap:12px" },
-      h("summary", { style: "cursor:pointer;font-weight:600" }, "More details: ProAds Impact and TikTok delivery"), ...extras));
+    if (extras.length) blocks.push(h("h2", { style: "margin:8px 0 -4px;font-size:18px" }, "How it's working"), ...extras);       // the full cards, under the orders
     const alertBox = (a) => h("div", { class: a.level === "bad" ? "result err" : "result", role: a.level === "bad" ? "alert" : null },
       h("span", {}, h("b", {}, a.text), a.fix ? h("span", { style: "display:block;margin-top:4px" }, "Fix: " + a.fix) : null));
     if (d.admin) {
