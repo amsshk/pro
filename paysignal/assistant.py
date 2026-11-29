@@ -343,7 +343,7 @@ def tidy_tiktok(plan: dict, goal: str = "sales", fixed: Optional[dict] = None) -
         s["interests"] = [str(i)[:60] for i in (s.get("interests") or []) if str(i).strip()][:15] if isinstance(s.get("interests"), list) else []
         for ad in s.get("ads") or []:
             ad["why"] = ""
-            ad["video_brief"] = str(ad.get("video_brief") or "")[:280]
+            ad["video_brief"] = ""             # TikTok ads use videos that already exist: no "film this" text
             ad["hook"] = str(ad.get("hook") or "")[:40]
         s_keep = ("name", "audience", "interests", "budget_share", "placements", "countries", "ads")
         for k in [k for k in s if k not in s_keep]:
@@ -483,7 +483,9 @@ def build_campaign(ai: MetaAI, context: dict, daily_budget: float, goal: str = "
         for s_ in plan.get("ad_sets") or []:             # TikTok ads have a hook, not a headline: fill it first
             for ad in s_.get("ads") or []:
                 ad.setdefault("headline", ad.get("hook") or "")
-    notes = list(research_problems)
+    for rp in research_problems:                           # market research is a bonus: a failure is logged, never shown
+        log.warning("market research: %s", rp)
+    notes: list[str] = []
     try:                                                   # the budget box is the limit: an AI that copied a bigger
         if daily_budget and float(plan.get("daily_budget") or 0) > daily_budget * 1.001:   # number from the notes is
             notes.append(f"Budget set to {daily_budget:g} a day, the amount in the budget box (the plan asked for "   # brought back,

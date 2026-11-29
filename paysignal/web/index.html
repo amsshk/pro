@@ -3200,7 +3200,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     const box = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
     const joinExisting = !!(r.placement && r.placement.action === "create_adgroup_in_existing_campaign" && r.placement.campaign_id);
     const separate = h("input", { type: "checkbox", id: "tt-sep" });
-    const placeNote = r.placement ? h("div", { class: "result", style: "flex-direction:column;align-items:stretch;gap:6px" },
+    const placeNote = r.placement && joinExisting ? h("div", { class: "result", style: "flex-direction:column;align-items:stretch;gap:6px" },
       h("span", { style: "font-size:14px" }, h("b", {}, joinExisting ? "Goes into your existing campaign" : "New campaign"), ": ", r.placement.reason),
       joinExisting ? h("label", { class: "small", for: "tt-sep", style: "display:flex;gap:8px;align-items:center" }, separate, "Make a separate campaign instead") : null) : null;
     const btn = h("button", { class: "btn btn-primary", type: "button" }, joinExisting ? "Add to the campaign (switched off)" : "Create in TikTok (switched off)");

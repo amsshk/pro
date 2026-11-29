@@ -135,3 +135,10 @@ def test_no_fixed_settings_changes_nothing():
     assert a.clean_fixed(None) == {} and a.clean_fixed({"ad_groups": 9, "optimization": "x"}) == {}
     p = a.tidy_tiktok({"name": "N", "ad_sets": [{"name": "a", "ads": []}]}, "sales", {})
     assert p["name"] == "N" and len(p["ad_sets"]) == 1
+
+
+def test_tiktok_plan_has_no_film_text_and_research_failure_is_not_shown():
+    from paysignal import assistant as a
+    p = a.tidy_tiktok({"name": "N", "ad_sets": [{"name": "a", "ads": [{"headline": "h", "video_brief": "Film a hand spraying perfume"}]}]}, "sales", {})
+    assert p["ad_sets"][0]["ads"][0]["video_brief"] == ""
+    assert p["ad_sets"][0]["ads"][0]["why"] == "" and p["rationale"] == ""
