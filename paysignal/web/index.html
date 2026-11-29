@@ -3549,6 +3549,26 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       k("Last 7 days", fmt.format(r.tiktok_7d || 0), "of ~50 TikTok needs to finish learning"));
   }
 
+  // one compact band above the Shopify orders: money in, money out, profit, purchases sent. Each number says what period it covers.
+  async function moneyBand() {
+    const [au, pr] = await Promise.all([api("/audit/" + cid()).catch(() => null), api("/proads-results/" + cid()).catch(() => null)]);
+    const a = au && au.audit, sh = pr && pr.shopify && pr.shopify.known ? pr.shopify : null;
+    if (!a && !sh && !pr) return null;
+    const cur = (a && a.currency) || (pr && pr.currency) || "";
+    const day = (t) => new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+    const since = pr && pr.window && pr.window.start ? day(pr.window.start) : "ProAds started";
+    const tile = (label, num, note, hi) => h("div", { class: "kpi" + (hi ? " hi" : "") }, h("span", { class: "label" }, label), h("span", { class: "num" }, num), h("span", { class: "note" }, note));
+    const tiles = [];
+    if (a) tiles.push(tile("Money in", money(a.kept, cur), fmt.format(a.orders) + " paid orders · " + day(a.period.from) + " to " + day(a.period.to) + " · after refunds", true));
+    if (pr && pr.spend != null) tiles.push(tile("Ad spend", money(pr.spend, pr.currency || cur), "since " + since));
+    if (a) tiles.push(a.profit_known === false
+      ? tile("Profit", "–", h("span", {}, h("a", { href: "#/learning" }, "Set your product cost"), " to see it"))
+      : tile("Profit", money(a.real_profit, cur), "after refunds and your product cost"));
+    if (pr && (pr.sent_meta != null || pr.sent_tiktok != null)) tiles.push(tile("Purchases sent",
+      "Meta " + fmt.format(pr.sent_meta || 0) + " · TikTok " + fmt.format(pr.sent_tiktok || 0), "paid orders each platform accepted, since " + since));
+    return tiles.length ? h("section", { class: "kpis", "aria-label": "Money in and out" }, ...tiles) : null;
+  }
+
   // ---------- Meta Learning Accelerator ----------
   async function viewLearning() {
     const head = h("header", {}, h("h1", {}, "Tracking"),
@@ -3561,8 +3581,10 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     const ago = (t) => { if (!t) return "never"; const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago"; };
     const k = (label, v, note, color) => h("div", { class: "ek" }, h("span", { class: "label" }, label), h("b", { style: color ? "color:" + color : "" }, v), note ? h("span", { class: "small" }, note) : null);
     const blocks = [head];
-    try { const ib = await impactCard(); if (ib) blocks.push(ib); } catch (e) {}      // Impact lives here, next to the tracking it measures
-    try { const tb = await tiktokDeliveryCard(); if (tb) blocks.push(tb); } catch (e) {}
+    try { const mb = await moneyBand(); if (mb) blocks.push(mb); } catch (e) {}          // the summary comes first, the orders it adds up come right under it
+    const extras = [];                                                                    // the detailed cards wait behind one line instead of crowding the page
+    try { const ib = await impactCard(); if (ib) extras.push(ib); } catch (e) {}          // Impact lives here, next to the tracking it measures
+    try { const tb = await tiktokDeliveryCard(); if (tb) extras.push(tb); } catch (e) {}
     try {
       const ot = await api("/orders-trace/" + cid());
       if (ot.orders.length) {
@@ -3580,6 +3602,8 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
               h("td", {}, tag(o.meta)), h("td", {}, tag(o.tiktok, o.tiktok_reason)))))))));
       }
     } catch (e) {}
+    if (extras.length) blocks.push(h("details", { class: "card", style: "display:flex;flex-direction:column;gap:12px" },
+      h("summary", { style: "cursor:pointer;font-weight:600" }, "More details: ProAds Impact and TikTok delivery"), ...extras));
     const alertBox = (a) => h("div", { class: a.level === "bad" ? "result err" : "result", role: a.level === "bad" ? "alert" : null },
       h("span", {}, h("b", {}, a.text), a.fix ? h("span", { style: "display:block;margin-top:4px" }, "Fix: " + a.fix) : null));
     if (d.admin) {
