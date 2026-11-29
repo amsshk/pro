@@ -3889,7 +3889,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                 revise = {"plan": prev["plan"], "change": str(body["revision"]).strip()}
             out = build_campaign(ai, ctx, budget, body.get("goal", ""), body.get("notes", ""),
                                  conversion=conversion, product=product, landing_url=landing,
-                                 budget_currency=budget_currency, platform=platform, revise=revise, tiktok_goal=tt_goal)
+                                 budget_currency=budget_currency, platform=platform, revise=revise, tiktok_goal=tt_goal, fixed=body.get("fixed") if isinstance(body.get("fixed"), dict) else None)
         except PermissionError as e:
             abort(503, str(e))
         except (RuntimeError, CampaignError) as e:

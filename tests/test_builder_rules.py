@@ -112,3 +112,26 @@ def test_tidy_tiktok_keeps_the_goal():
     p = assistant.tidy_tiktok({"optimization": "purchase", "ad_sets": [{"name": "UAE", "ads": []}]}, "traffic")
     assert p["goal"] == "traffic" and p["objective"] == "TRAFFIC" and p["optimization"] == "traffic"
     assert assistant.tidy_tiktok({"ad_sets": []}, "bogus")["goal"] == "sales"
+
+
+def test_fixed_settings_are_kept_exactly():
+    from paysignal import assistant as a
+    raw = {"name": "BYNAWI | Sales | UAE", "countries": ["ae", "xx", "SA"], "ad_groups": 2, "optimization": "add_to_cart",
+           "ads": [{"headline": "H" * 60, "primary_text": "Your scent, delivered"}, {"headline": "", "primary_text": ""}]}
+    fixed = a.clean_fixed(raw)
+    assert fixed["countries"] == ["AE", "SA"] and fixed["ads"] == [{"headline": "H" * 40, "primary_text": "Your scent, delivered"}]
+    ai_plan = {"name": "Something else", "optimization": "purchase", "targeting": {"countries": ["KW"]},
+               "ad_sets": [{"name": "a", "countries": ["KW"], "ads": [{"headline": "x", "primary_text": "y"}]}]}
+    plan = a.tidy_tiktok(ai_plan, "sales", fixed)
+    assert plan["name"] == "BYNAWI | Sales | UAE" and plan["optimization"] == "add_to_cart"
+    assert plan["targeting"]["countries"] == ["AE", "SA"] and len(plan["ad_sets"]) == 2
+    for s in plan["ad_sets"]:
+        assert s["countries"] == ["AE", "SA"] and s["placements"] == "Automatic"
+        assert s["ads"][0]["headline"] == "H" * 40 and s["ads"][0]["primary_text"] == "Your scent, delivered" and len(s["ads"]) == 1
+
+
+def test_no_fixed_settings_changes_nothing():
+    from paysignal import assistant as a
+    assert a.clean_fixed(None) == {} and a.clean_fixed({"ad_groups": 9, "optimization": "x"}) == {}
+    p = a.tidy_tiktok({"name": "N", "ad_sets": [{"name": "a", "ads": []}]}, "sales", {})
+    assert p["name"] == "N" and len(p["ad_sets"]) == 1

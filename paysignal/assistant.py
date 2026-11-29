@@ -101,6 +101,9 @@ SYSTEM_CAMPAIGN = (
 SYSTEM_TIKTOK = (
     "You are a TikTok campaign BUILDER, not an analyst. Output the execution spec only: what to build, nothing about why. "
     "Plan a TikTok campaign (Sales objective, Website destination, Automatic Placement) for this business, set up the way TikTok's own Ad Assistant recommends for a store that wants purchases. It will be published as written.\n"
+    "FIXED SETTINGS: if the brief has 'fixed', those values are required. Use them exactly as written (campaign name, countries, number of "
+    "ad groups, the ads' headline and caption text, optimization) and do not reword, add to or drop them. Everything not fixed: decide it yourself "
+    "with sensible defaults and do not ask. Keep every note to one short line and write no explanations.\n"
     "Rules:\n"
     "- Build EXACTLY what the notes ask. If the notes give a number of campaigns, ad groups, ads or videos, a budget, a bid "
     "method, an audience or an age range, use them as written and add nothing: no extra ads, angles or audiences. Only "
@@ -232,7 +235,76 @@ NOTE_BANNED = ("why", "because", "learning", "expect", "monitor", "watch", "test
                "checks passed", "threshold", "hypothes", "optimi", "strategy", "recommend")
 
 
-def tidy_tiktok(plan: dict, goal: str = "sales") -> dict:
+def clean_fixed(raw) -> dict:
+    """The settings a person fixed in the builder, checked: only what is valid survives."""
+    from . import tiktok_api
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+    name = str(raw.get("name") or "").strip()[:100]
+    if name:
+        out["name"] = name
+    cs = [str(c).upper() for c in raw.get("countries") or [] if str(c).upper() in tiktok_api.COUNTRY_IDS]
+    if cs:
+        out["countries"] = list(dict.fromkeys(cs))[:10]
+    try:
+        n = int(raw.get("ad_groups") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    if 1 <= n <= 3:
+        out["ad_groups"] = n
+    if str(raw.get("optimization") or "") in ("purchase", "checkout", "add_to_cart"):
+        out["optimization"] = raw["optimization"]
+    ads = []
+    for a in raw.get("ads") or []:
+        if not isinstance(a, dict):
+            continue
+        head, text = str(a.get("headline") or "").strip()[:40], str(a.get("primary_text") or "").strip()[:100]
+        if head or text:
+            ads.append({"headline": head, "primary_text": text})
+    if ads:
+        out["ads"] = ads[:5]
+    return out
+
+
+def apply_fixed(plan: dict, fixed: dict) -> dict:
+    """Make the plan carry the fixed settings exactly, whatever the AI wrote."""
+    if not fixed:
+        return plan
+    sets = [s for s in plan.get("ad_sets") or [] if isinstance(s, dict)]
+    if fixed.get("ad_groups"):
+        sets = sets[:fixed["ad_groups"]]
+        while len(sets) < fixed["ad_groups"]:
+            sets.append({"name": f"Ad group {len(sets) + 1}", "audience": "Broad", "interests": [], "budget_share": 1, "placements": "Automatic",
+                         "countries": list((plan.get("targeting") or {}).get("countries") or ["AE"]), "ads": []})
+        for s_ in sets:
+            s_["budget_share"] = 1 / len(sets)
+    if fixed.get("countries"):
+        plan["targeting"] = {**(plan.get("targeting") or {}), "countries": fixed["countries"]}
+        for s_ in sets:
+            s_["countries"] = fixed["countries"]
+    if fixed.get("ads"):
+        for s_ in sets:
+            ads = s_.get("ads") or []
+            new = []
+            for i, fa in enumerate(fixed["ads"]):
+                ad = dict(ads[i]) if i < len(ads) else {"format": "video", "call_to_action": "SHOP_NOW", "video_brief": ""}
+                if fa["headline"]:
+                    ad["headline"] = fa["headline"]
+                    ad["hook"] = fa["headline"][:40]
+                if fa["primary_text"]:
+                    ad["primary_text"] = fa["primary_text"]
+                new.append(ad)
+            s_["ads"] = new
+    plan["ad_sets"] = sets
+    if fixed.get("name"):
+        plan["name"] = fixed["name"]
+    if fixed.get("optimization") and plan.get("goal", "sales") == "sales":
+        plan["optimization"] = fixed["optimization"]
+    return plan
+
+
+def tidy_tiktok(plan: dict, goal: str = "sales", fixed: Optional[dict] = None) -> dict:
     from . import tiktok_api
     goal = goal if goal in tiktok_api.GOALS else "sales"
     plan["goal"] = goal
@@ -291,7 +363,7 @@ def tidy_tiktok(plan: dict, goal: str = "sales") -> dict:
         del plan[k]
     plan["rationale"] = ""                      # empty, not missing, so screens that read these keys keep working
     plan["organic_plan"], plan["tests"], plan["kill_rules"], plan["what_to_watch"] = [], [], [], []
-    return plan
+    return apply_fixed(plan, fixed or {})
 
 
 COUNTRY_NAMES = {"AE": "United Arab Emirates", "SA": "Saudi Arabia", "KW": "Kuwait", "QA": "Qatar", "BH": "Bahrain",
@@ -370,7 +442,7 @@ def build_campaign(ai: MetaAI, context: dict, daily_budget: float, goal: str = "
                    landing_url: str = "", budget_currency: str = "", platform: str = "meta",
                    countries: Optional[list] = None, research: bool = True,
                    search: Optional[Callable[[str], str]] = None, revise: Optional[dict] = None,
-                   tiktok_goal: str = "sales") -> dict:
+                   tiktok_goal: str = "sales", fixed: Optional[dict] = None) -> dict:
     conversion = "signup" if conversion == "signup" else "purchase"
     brief = {"daily_budget": daily_budget, "currency": budget_currency or context.get("currency", "AED"),
              "conversion": conversion,
@@ -380,6 +452,9 @@ def build_campaign(ai: MetaAI, context: dict, daily_budget: float, goal: str = "
     tiktok = platform == "tiktok"
     countries = [c.upper() for c in (countries or []) if isinstance(c, str) and len(c) == 2] or ["AE"]
     brief["countries"] = countries
+    fixed = clean_fixed(fixed) if tiktok else {}
+    if fixed:
+        brief["fixed"] = fixed
     if tiktok and tiktok_goal != "sales":
         brief["tiktok_goal"] = {"traffic": "Website visits (Traffic objective): people who click through to the website",
                                 "video_views": "Video views (Video views objective): people who watch the video",
@@ -418,7 +493,7 @@ def build_campaign(ai: MetaAI, context: dict, daily_budget: float, goal: str = "
         pass
     problems = validate_campaign(plan, daily_budget)
     if not problems:
-        plan = tidy_tiktok(plan, tiktok_goal) if tiktok else tidy_plan(plan, conversion)
+        plan = tidy_tiktok(plan, tiktok_goal, fixed) if tiktok else tidy_plan(plan, conversion)
         plan["currency"] = brief["currency"]
     return {"plan": plan, "problems": problems, "notes": notes, "model": reply.model, "landing_url": landing_url,
             "research_sources": {c: m.get("sources", []) for c, m in market.items()},
