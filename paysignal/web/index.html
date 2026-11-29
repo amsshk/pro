@@ -423,6 +423,45 @@ main{background:transparent}
 :root[data-theme="dark"] .pa-alert{background:rgba(220,38,38,.12);border-color:rgba(220,38,38,.35)}
 @media (max-width:560px){.pa{padding:20px}.pa-ev{grid-template-columns:36px 1fr}.pa-ev time{grid-column:2;padding-top:0}.pa-ev:not(:last-child)::before{top:46px}}
 
+
+/* Tracking dashboard */
+.tkban{display:flex;align-items:center;gap:18px;flex-wrap:wrap;padding:22px 24px;border-radius:20px;border:1px solid var(--violet-edge);background:linear-gradient(100deg,var(--violet-card),var(--card) 70%)}
+.tkban.off{border-color:var(--line);background:var(--card)}
+.tkchk{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:var(--violet);color:#fff;flex:0 0 auto}
+.tkban.off .tkchk{background:var(--soft);color:var(--muted)}
+.tkchk svg{width:30px;height:30px}
+.tkban h2{margin:0;font-size:22px}.tkban p{margin:4px 0 0;color:var(--muted);font-size:15px}
+.tkplat{display:flex;gap:10px}
+.tkplat span{display:flex;align-items:center;gap:6px;padding:10px 14px;border-radius:14px;border:1px solid var(--line);background:var(--card);font-weight:600;font-size:14px}
+.tkplat span.on{border-color:var(--violet-edge);color:var(--violet-txt)}
+.tkkpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.tkk{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.tkk.hi{border-color:var(--violet-edge)}
+.tkico{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:var(--violet-chip);color:var(--violet-txt);margin-bottom:6px}
+.tkico svg{width:22px;height:22px}
+.tkk .tkn{font-family:var(--head);font-size:36px;line-height:1.05;font-weight:700}
+.tkk .tkn small{font-size:15px;font-weight:600;color:var(--muted);margin-left:4px}
+.tkk .tkl{font-weight:600;font-size:15px}
+.tkk .tkx{font-size:13px;color:var(--muted)}
+.tkbox{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px;display:flex;flex-direction:column;gap:14px}
+.tkhd{display:flex;align-items:center;gap:14px}
+.tkhd h2{margin:0;font-size:22px}.tkhd p{margin:2px 0 0;font-size:13px;color:var(--muted)}
+.tkbox table{width:100%;border-collapse:collapse}
+.tkbox th{font-size:12px;font-weight:600;color:var(--muted);text-align:left;padding:10px 8px;border-bottom:1px solid var(--line)}
+.tkbox td{padding:13px 8px;border-bottom:1px solid var(--line);font-size:14px}
+.tkbox tr:last-child td{border-bottom:0}
+.tkperf{display:grid;grid-template-columns:auto 1fr;gap:26px;align-items:center}
+.tkring{position:relative;width:132px;height:132px}
+.tkring svg{width:132px;height:132px;transform:rotate(-90deg)}
+.tkring b{position:absolute;inset:0;display:grid;place-items:center;font-family:var(--head);font-size:30px}
+.tkpf{display:flex;gap:26px;flex-wrap:wrap}
+.tkpf div{display:flex;flex-direction:column;gap:2px}.tkpf b{font-family:var(--head);font-size:30px}.tkpf span{font-size:13px;color:var(--muted)}
+.tkadv{border:1px solid var(--line);border-radius:16px;background:var(--card);padding:6px 18px}
+.tkadv>summary{cursor:pointer;font-weight:600;padding:14px 0;font-size:15px}
+.tkadv[open]>summary{border-bottom:1px solid var(--line);margin-bottom:14px}
+.tkadv>.tkin{display:flex;flex-direction:column;gap:14px;padding-bottom:14px}
+@media (max-width:900px){.tkkpis{grid-template-columns:repeat(2,1fr)}.tkperf{grid-template-columns:1fr}}
+@media (max-width:480px){.tkk .tkn{font-size:30px}.tkban{padding:18px}}
 .pn{position:relative;border:1px solid var(--violet-edge);border-radius:22px;padding:24px 24px 28px;background:radial-gradient(120% 90% at 50% 45%,var(--violet-card),var(--card) 70%);overflow:hidden}
 .pn-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
 .pn-top h2{font-size:22px;margin:2px 0 0}.pn-top p{margin:2px 0 0;color:var(--muted);font-size:14px}
@@ -3564,31 +3603,34 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     // is it working? only what was really sent in the last 7 days
     const tt = pr ? pr.tiktok_7d || 0 : 0, mt = pr ? pr.meta_7d || 0 : 0;
     const live = [tt ? "TikTok" : null, mt ? "Meta" : null].filter(Boolean);
-    out.push(h("section", { class: "card", style: "flex-direction:row;align-items:center;gap:14px;flex-wrap:wrap" },
-      h("span", { class: "badge " + (live.length ? "b-measured" : "b-neutral"), style: "font-size:20px;padding:8px 12px" }, live.length ? "✓" : "!"),
-      h("div", { style: "flex:1 1 240px" }, h("b", { style: "font-size:18px" }, live.length ? "Tracking is active" : "Nothing was sent in the last 7 days"),
-        h("p", { class: "sub", style: "margin:4px 0 0;font-size:14px" }, live.length
-          ? "Orders are being sent to " + live.join(" and ") + " automatically." + (live.length < 2 ? " " + (tt ? "Meta" : "TikTok") + " received none this week." : "")
+    const CHECK = "M5 12.5l4.5 4.5L19 7.5";
+    out.push(h("section", { class: "tkban" + (live.length ? "" : " off") },
+      h("div", { class: "tkchk" }, h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": 2.6, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, h("path", { d: live.length ? CHECK : "M12 7v6M12 17h.01" }))),
+      h("div", { style: "flex:1 1 240px" }, h("h2", {}, live.length ? "Tracking is active" : "Nothing was sent in the last 7 days"),
+        h("p", {}, live.length ? "Orders are being sent to " + live.join(" and ") + " automatically." + (live.length < 2 ? " " + (tt ? "Meta" : "TikTok") + " received none this week." : "")
           : h("span", {}, "Check the connections under ", h("a", { href: "#/upload" }, "Connect"), "."))),
-      h("div", { style: "display:flex;gap:8px" }, h("span", { class: "badge " + (tt ? "b-measured" : "b-neutral") }, (tt ? "✓ " : "– ") + "TikTok"), h("span", { class: "badge " + (mt ? "b-measured" : "b-neutral") }, (mt ? "✓ " : "– ") + "Meta"))));
+      h("div", { class: "tkplat" }, h("span", { class: tt ? "on" : "" }, (tt ? "✓ " : "– ") + "TikTok"), h("span", { class: mt ? "on" : "" }, (mt ? "✓ " : "– ") + "Meta"))));
     // the four numbers
-    const kpi = (label, num, note, hi) => h("div", { class: "kpi" + (hi ? " hi" : "") }, h("span", { class: "label" }, label), h("span", { class: "num" }, num), h("span", { class: "note" }, note));
-    const shopOrders = sh ? fmt.format(sh.orders) : "–";
-    const tiles = [
-      kpi("Orders", shopOrders, sh ? money(sh.revenue, cur).concat([" kept after refunds"]) : "Shopify numbers aren't available yet", true),
-      kpi("Ad spend", pr && pr.spend != null ? money(pr.spend, cur) : "–", pr && pr.spend != null ? "on the campaigns ProAds built" : "not readable yet"),
-      kpi("Meta purchases", pr ? fmt.format(pr.sent_meta || 0) : "–", pr && pr.meta_sent_total ? "accepted by Meta" + (pr.meta_sent_total > pr.sent_meta ? " · " + (pr.meta_sent_total - pr.sent_meta) + " not accepted" : "") : "nothing sent to Meta yet"),
-      kpi("TikTok purchases", pr ? fmt.format(pr.sent_tiktok || 0) : "–", pr && pr.tiktok_sent_total ? "accepted by TikTok" + (pr.tiktok_sent_total > pr.sent_tiktok ? " · " + (pr.tiktok_sent_total - pr.sent_tiktok) + " not accepted" : "") : "nothing sent to TikTok yet")];
-    out.push(h("section", { class: "kpis", "aria-label": "Key numbers" }, ...tiles));
+    const IC = { orders: "M3 4h2l2.4 11h10.2L20 7H6.2M9 20h.01M17 20h.01", spend: "M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12",
+      meta: "M4 19V10M10 19V5M16 19v-7M22 19H2", tiktok: "M14 4v10.5a3.5 3.5 0 1 1-3.5-3.5M14 4c0 2.5 2 4.5 5 4.5" };
+    const tk = (ico, num, label, note, hi) => h("div", { class: "tkk" + (hi ? " hi" : "") }, h("div", { class: "tkico" }, icon(IC[ico])),
+      h("span", { class: "tkn" }, num), h("span", { class: "tkl" }, label), h("span", { class: "tkx" }, note));
+    const mn = (n, c) => [fmt.format(Math.round(n || 0)), h("small", {}, c)];
+    out.push(h("section", { class: "tkkpis", "aria-label": "Key numbers" },
+      tk("orders", sh ? fmt.format(sh.orders) : "–", "Orders", sh ? fmt.format(Math.round(sh.revenue)) + " " + cur + " kept after refunds" : "Shopify numbers aren't available yet", true),
+      tk("spend", pr && pr.spend != null ? mn(pr.spend, cur) : "–", "Ad spend", pr && pr.spend != null ? "on the campaigns ProAds built" : "not readable yet"),
+      tk("meta", pr ? fmt.format(pr.sent_meta || 0) : "–", "Meta purchases", pr && pr.meta_sent_total ? "accepted by Meta" + (pr.meta_sent_total > pr.sent_meta ? " · " + (pr.meta_sent_total - pr.sent_meta) + " not accepted" : "") : "nothing sent to Meta yet"),
+      tk("tiktok", pr ? fmt.format(pr.sent_tiktok || 0) : "–", "TikTok purchases", pr && pr.tiktok_sent_total ? "accepted by TikTok" + (pr.tiktok_sent_total > pr.sent_tiktok ? " · " + (pr.tiktok_sent_total - pr.sent_tiktok) + " not accepted" : "") : "nothing sent to TikTok yet")));
     if (sh && sh.history_limit) out.push(h("p", { class: "small", style: "margin:-6px 0 0" }, sh.history_limit));
     // the Shopify orders
     if (ot && ot.orders && ot.orders.length) {
       const shop = ot.orders.filter((o) => o.source === "shopify");
-      const rows = (shop.length ? shop : ot.orders).slice(0, 10);
+      const rows = (shop.length ? shop : ot.orders).slice(0, 8);
       const tag = (v, reason) => h("span", { class: "badge " + (v === "accepted" || v === "sent" ? "b-measured" : v === "waiting" || v === "not connected" ? "b-neutral" : "b-loss"), title: reason || "" },
         v === "accepted" || v === "sent" ? "✓ " + (v === "sent" ? "sent" : "accepted") : v);
-      out.push(h("section", { class: "card" }, h("div", { class: "between" }, h("h2", {}, "Recent orders"), srcTag("shop")),
-        h("p", { class: "sub", style: "margin:0;font-size:13px" }, "Latest " + rows.length + " orders and whether each one reached Meta and TikTok. Hover a refused one for the reason."),
+      out.push(h("section", { class: "tkbox" },
+        h("div", { class: "tkhd" }, h("div", { class: "tkico", style: "margin:0" }, icon("M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01")),
+          h("div", {}, h("h2", {}, "Recent orders"), h("p", {}, "Latest " + rows.length + " orders from Shopify and whether each one reached Meta and TikTok"))),
         h("div", { style: "overflow-x:auto" }, h("table", {},
           h("thead", {}, h("tr", {}, ["Date", "Order", "Amount", "Paid with", "Source", "Sent to Meta", "Sent to TikTok"].map((t) => h("th", { scope: "col" }, t)))),
           h("tbody", {}, rows.map((o) => h("tr", {},
@@ -3598,14 +3640,17 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
             h("td", {}, o.payment || "–"), h("td", {}, o.from_ad || "–"),
             h("td", {}, tag(o.meta)), h("td", {}, tag(o.tiktok, o.tiktok_reason)))))))));
     }
-    // health of each platform, only where something was actually sent
+    // health: one ring for the platform with the most data, plus what each platform received
     const hp = pr && pr.health ? [["TikTok", pr.tiktok_sent_total], ["Meta", pr.meta_sent_total]].filter(([n, c]) => c && pr.health[n]) : [];
-    if (hp.length) out.push(h("section", { class: "card" }, h("h2", {}, "Your performance"),
-      h("div", { style: "display:flex;gap:12px;flex-wrap:wrap" }, hp.map(([n]) => {
-        const x = pr.health[n];
-        return h("div", { class: "adset", style: "flex:1 1 240px;gap:6px" }, h("span", { class: "small", style: "text-transform:uppercase;letter-spacing:.06em" }, n),
-          h("b", { style: "font-size:28px;font-family:var(--head)" }, x.score + "%"), h("b", {}, x.label), h("span", { class: "small" }, x.tip));
-      }))));
+    if (hp.length) {
+      const best = hp.slice().sort((x, y) => y[1] - x[1])[0][0], x = pr.health[best], C = 2 * Math.PI * 54;
+      out.push(h("section", { class: "tkbox" }, h("div", { class: "tkhd" }, h("div", { class: "tkico", style: "margin:0" }, icon(IC.meta)), h("div", {}, h("h2", {}, "Your performance"), h("p", {}, best + " tracking health"))),
+        h("div", { class: "tkperf" },
+          h("div", { class: "tkring" }, h("svg", { viewBox: "0 0 132 132", "aria-hidden": "true" }, h("circle", { cx: 66, cy: 66, r: 54, fill: "none", stroke: "var(--line)", "stroke-width": 12 }),
+            h("circle", { cx: 66, cy: 66, r: 54, fill: "none", stroke: "var(--violet)", "stroke-width": 12, "stroke-linecap": "round", "stroke-dasharray": C, "stroke-dashoffset": C * (1 - Math.max(0, Math.min(100, x.score)) / 100) })), h("b", {}, x.score + "%")),
+          h("div", { style: "display:flex;flex-direction:column;gap:12px" }, h("b", { style: "font-size:18px" }, x.label), h("span", { class: "small", style: "font-size:14px" }, x.tip),
+            h("div", { class: "tkpf" }, h("div", {}, h("b", {}, fmt.format(pr.sent_tiktok || 0)), h("span", {}, "purchases via TikTok")), h("div", {}, h("b", {}, fmt.format(pr.sent_meta || 0)), h("span", {}, "purchases via Meta")))))));
+    }
     return out;
   }
 
@@ -3621,10 +3666,11 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     const k = (label, v, note, color) => h("div", { class: "ek" }, h("span", { class: "label" }, label), h("b", { style: color ? "color:" + color : "" }, v), note ? h("span", { class: "small" }, note) : null);
     const blocks = [];
     try { blocks.push(...await trackingTop(viewLearning)); } catch (e) { blocks.push(head); }
+    const mainCount = blocks.length;
     const extras = [];
     try { const ib = await impactCard(); if (ib) extras.push(ib); } catch (e) {}          // Impact lives here, next to the tracking it measures
     try { const tb = await tiktokDeliveryCard(); if (tb) extras.push(tb); } catch (e) {}
-    if (extras.length) blocks.push(h("h2", { style: "margin:8px 0 -4px;font-size:18px" }, "More detail"), ...extras);
+    blocks.push(...extras);
     const alertBox = (a) => h("div", { class: a.level === "bad" ? "result err" : "result", role: a.level === "bad" ? "alert" : null },
       h("span", {}, h("b", {}, a.text), a.fix ? h("span", { style: "display:block;margin-top:4px" }, "Fix: " + a.fix) : null));
     if (d.admin) {
@@ -3735,6 +3781,8 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       : h("section", { class: "card" }, h("h2", {}, "Learning status"), h("p", { class: "sub", style: "margin:0" }, "Publish a campaign and ProAds will show here how Meta is learning on it."),
         h("a", { class: "btn btn-primary", href: "#/assistant", style: "align-self:flex-start" }, "Build a campaign")));
     blocks.push(h("p", { class: "small", style: "margin:0" }, "ProAds can't force Meta to learn faster. It can send cleaner, complete purchase data and help you avoid campaign setups that slow learning down."));
+    if (blocks.length > mainCount) blocks.splice(mainCount, blocks.length - mainCount,       // everything below the dashboard waits behind one line
+      h("details", { class: "tkadv" }, h("summary", {}, "Advanced tracking details: Impact, delivery, matching, settings"), h("div", { class: "tkin" }, ...blocks.slice(mainCount))));
     root.replaceChildren(layout("#/learning", blocks));
   }
 
