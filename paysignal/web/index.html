@@ -4973,8 +4973,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     out.push(engineNetwork(act));
     const c = act.counts || {}, f = (n) => fmt.format(n);
     const stats = [[c.tiktok_accepted, "orders sent to TikTok", "accepted by TikTok"], [c.meta_accepted, "orders sent to Meta", "accepted by Meta"],
-      [c.campaigns, "campaigns built", "published for you"], [c.kept_out, "sales kept out", "refunded or counted twice"],
-      [c.emails, "emails sent", "alerts and updates"]].filter(([v]) => v > 0);
+      [c.campaigns, "campaigns built", "published for you"], [c.kept_out, "sales kept out", "refunded or counted twice"]].filter(([v]) => v > 0);
     const head = h("div", { class: "pa-head" }, h("span", { class: "pa-eyebrow" }, "ProAds · working for you"), h("h2", { id: "act-h" }, "What ProAds did for you"));
     if (!act.items.length) {
       out.push(h("section", { class: "pa pa-empty", "aria-labelledby": "act-h" }, head,
