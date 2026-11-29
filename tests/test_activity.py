@@ -218,3 +218,30 @@ def test_core_counts_the_last_24_hours_whatever_period_is_picked(st):
     for period in ("", "7", "today"):
         r = c.get("/activity/shop?period=" + period, headers=H).json
         assert r["last24"] >= 1, period
+
+
+def test_return_is_per_platform_and_never_mixes_meta_sales_into_tiktok_spend():
+    from paysignal import proads_results as pr
+    from types import SimpleNamespace as N
+    now = datetime.now(timezone.utc)
+    mk = lambda cid, amt, **k: N(amount=amt, occurred_at=now, ttclid=k.get("tt"), fbclid=k.get("fb"), utm_source=None, utm_medium=None, gclid=None, external_id=cid)
+    buys = [mk("1", 500, tt="x"), mk("2", 500, fb="y"), mk("3", 500, fb="z")]
+    spend = {"spend": 1000.0, "clicks": 9, "known": True,
+             "by_platform": {"tiktok": {"spend": 1000.0, "clicks": 9, "known": True}, "meta": {"spend": 0.0, "clicks": 0, "known": False}}}
+    r = pr.build(buys, lambda p: 0.0, None, [], spend, {}, None)
+    assert r["by_platform"]["tiktok"]["back_per_1"] == 0.5          # TikTok sales over TikTok spend only
+    assert r["back_per_1"] == 0.5 and r["left_out"] == {"meta": {"orders": 2, "money": 1000.0}}
+    assert r["cost_per_order"] == 1000.0
+
+
+def test_audit_order_breakdown_adds_up(st):
+    app, s = st
+    c = app.test_client()
+    now = datetime.now(timezone.utc)
+    s.ingest("shop", [Payment(client_id="shop", source="shopify", external_id="1", kind="purchase", amount=100.0, currency="AED", occurred_at=now, email="a@b.com"),
+                      Payment(client_id="shop", source="shopify", external_id="2", kind="purchase", amount=100.0, currency="AED", occurred_at=now, email="c@b.com"),
+                      Payment(client_id="shop", source="stripe", external_id="ch_9", kind="purchase", amount=50.0, currency="AED", occurred_at=now, email="d@b.com"),
+                      Payment(client_id="shop", source="shopify", external_id="2r", kind="refund", amount=100.0, currency="AED", occurred_at=now, refund_of="2")])
+    ob = c.get("/audit/shop", headers=H).json["orders_vs_shopify"]
+    assert ob["shopify_paid"] == 1 and ob["shopify_refunded"] == 1 and ob["other"] == {"Stripe": 1} and ob["total"] == 3
+    assert ob["shopify_paid"] + ob["shopify_refunded"] + ob["other_paid"] + ob["other_refunded"] == ob["total"]

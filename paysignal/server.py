@@ -1455,7 +1455,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         if not is_admin(client_id):
             with state.lock:
                 state.learnings.keep(client_id, audit)       # anonymous ratios only, see learning.py
-        out = {"audit": audit, "text": audit_text(audit)}
+        out = {"audit": audit, "text": audit_text(audit), "orders_vs_shopify": order_breakdown(client_id)}
         if request.args.get("summary") == "1":
             ai = state.ai or MetaAI()
             if ai.available:
@@ -2519,6 +2519,29 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                             "tiktok": (t[0] if t else ("waiting" if tt_on else "not connected")), "tiktok_reason": (t[1] if t else None)})
         return {"orders": out}
 
+    def order_breakdown(client_id: str) -> dict:
+        """Where the Audit's order count comes from, so it can be set against Shopify's. Every purchase ProAds holds is in exactly one row."""
+        names = {"shopify": "Shopify", "stripe": "Stripe", "csv": "Uploaded file", "woocommerce": "WooCommerce"}
+        out: dict = {"shopify_paid": 0, "shopify_refunded": 0, "other": {}, "other_refunded": 0, "total": 0, "first": None}
+        with state.lock:
+            eng = state.engine(client_id)
+            twins = {(r[0], r[1]) for r in state.store.db.execute(
+                "SELECT kept_source, kept_id FROM merged_payments WHERE client_id=? AND source='shopify'", (client_id,))}
+            for p in eng.store.purchases(client_id):
+                out["total"] += 1
+                d = p.occurred_at.date().isoformat()
+                out["first"] = d if not out["first"] or d < out["first"] else out["first"]
+                refunded_all = p.amount - eng.store.refunded_amount(client_id, p.external_id) <= 0.005
+                if p.source == "shopify" or (p.source, p.external_id) in twins:
+                    out["shopify_refunded" if refunded_all else "shopify_paid"] += 1
+                elif refunded_all:
+                    out["other_refunded"] += 1
+                else:
+                    n = names.get(p.source, (p.source or "other").title())
+                    out["other"][n] = out["other"].get(n, 0) + 1
+        out["other_paid"] = sum(out["other"].values())
+        return out
+
     def shopify_numbers(client_id: str, start: str) -> dict:
         """Exact figures from this shop's Shopify orders since `start` (a date): paid orders, money kept after refunds, how many came
         from a TikTok or Meta ad click, and checkouts started. A Shopify order that was kept as its Stripe twin still counts as Shopify."""
@@ -2677,11 +2700,13 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         camps = [{"platform": "Meta", "id": l["campaign_id"], "name": l.get("name") or l["campaign_id"], "status": l["status"]} for l in meta_l]
         camps += [{"platform": "TikTok", "id": cid_, "name": (json.loads(d or "{}").get("name") or cid_), "status": st} for cid_, d, st in tt_rows]
         spend, known = {"spend": 0.0, "clicks": 0}, False
+        by_pl = {"tiktok": {"spend": 0.0, "clicks": 0, "known": False}, "meta": {"spend": 0.0, "clicks": 0, "known": False}}
         tt_ids = [c["id"] for c in camps if c["platform"] == "TikTok"]
         if tt_ids and tt_link and tt_link["advertiser_id"]:
             try:
                 t = tiktok_api.campaign_totals(tt_http(), tt_token(client_id, tt_link), tt_link["advertiser_id"], tt_ids, start, today.isoformat())
                 spend["spend"] += t["spend"]; spend["clicks"] += t["clicks"]; known = True
+                by_pl["tiktok"].update(spend=float(t["spend"]), clicks=int(t["clicks"]), known=True)
             except Exception as e:
                 log.warning("ProAds results: TikTok campaigns for %s: %s", client_id, e)
         meta_ids = [c["id"] for c in camps if c["platform"] == "Meta"]
@@ -2697,12 +2722,15 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                 if r.status_code == 200 and "error" not in body:
                     for x in body.get("data") or []:
                         spend["spend"] += float(x.get("spend") or 0); spend["clicks"] += int(float(x.get("clicks") or 0))
+                        by_pl["meta"]["spend"] += float(x.get("spend") or 0); by_pl["meta"]["clicks"] += int(float(x.get("clicks") or 0))
                     known = True
+                    by_pl["meta"]["known"] = True
                 else:
                     log.warning("ProAds results: Meta spend for %s campaign %s not readable: %s", client_id, mid, str((body.get("error") or {}).get("message") or r.status_code)[:200])
             except Exception as e:
                 log.warning("ProAds results: Meta spend for %s campaign %s failed: %s", client_id, mid, e)
         spend["known"] = known or not camps
+        spend["by_platform"] = by_pl
         out = proads_results.build(purchases, lambda p: refunded.get(p.external_id, 0.0), since, camps, spend,
                                    {"meta": sent_meta, "tiktok": sent_tt}, n_buyers)
         out["currency"] = state.config(client_id).get("currency", "AED")

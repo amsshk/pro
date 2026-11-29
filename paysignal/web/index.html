@@ -1034,13 +1034,27 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       summaryBox,
       leaksCard(lk),
       h("section", { class: "kpis", "aria-label": "Key numbers" },
-        h("div", { class: "kpi" }, h("span", { class: "label" }, "Sales"), h("span", { class: "num" }, money(a.gross, cur)), h("span", { class: "note" }, fmt.format(a.orders) + " paid orders")),
+        h("div", { class: "kpi" }, h("span", { class: "label" }, "Sales"), h("span", { class: "num" }, money(a.gross, cur)), h("span", { class: "note" }, fmt.format(a.orders) + " orders, every source, refunded ones included")),
         h("div", { class: "kpi" }, h("span", { class: "label" }, "Refunds"), h("span", { class: "num", style: "color: var(--amber)" }, money(a.refunds, cur)), h("span", { class: "note" }, pct(a.refund_rate) + " of sales returned")),
         a.profit_known === false
           ? h("div", { class: "kpi hi" }, h("span", { class: "label" }, "Kept after refunds"), h("span", { class: "num" }, money(a.kept, cur)), h("span", { class: "note" }, h("a", { href: "#/learning" }, "Set your product cost"), " to see profit"))
           : h("div", { class: "kpi hi" }, h("span", { class: "label" }, "Real profit after refunds"), h("span", { class: "num" }, money(a.real_profit, cur)), h("span", { class: "note" }, "What Meta learns from")),
         c ? h("div", { class: "kpi" }, h("span", { class: "label" }, "Customers who came back"), h("span", { class: "num" }, pct(c.repeat_rate)), h("span", { class: "note" }, "They bring " + pct(c.profit_from_repeat_customers) + " of profit")) : null),
     ];
+    const ob = data.orders_vs_shopify;
+    if (ob && ob.total) {
+      const row = (label, n, note) => h("tr", {}, h("td", {}, label, note ? h("span", { class: "small", style: "display:block" }, note) : null), h("td", { style: "text-align:right;white-space:nowrap" }, fmt.format(n)));
+      const others = Object.entries(ob.other || {});
+      blocks.push(h("section", { class: "card", "aria-labelledby": "vs-shop" },
+        h("div", { class: "between" }, h("h2", { id: "vs-shop" }, "Why this order count can differ from Shopify"), h("span", { class: "badge b-measured" }, "Measured")),
+        h("p", { class: "small", style: "margin:0 0 8px" }, "The Audit counts every order ProAds holds, from " + (ob.first || a.period.from) + " until today, from all sources. Shopify's own number counts only its paid orders for the period you pick. Every order is in exactly one row:"),
+        h("table", {}, h("tbody", {},
+          row("Shopify, paid (kept after refunds)", ob.shopify_paid, "This is the number to compare with Shopify's paid orders."),
+          ob.shopify_refunded ? row("Shopify, fully refunded", ob.shopify_refunded, "In the Audit, not in the paid count.") : null,
+          others.map(([n, c]) => row(n + ", paid", c, "Not from Shopify: a payment or upload that is not a Shopify order.")),
+          ob.other_refunded ? row("Other sources, fully refunded", ob.other_refunded) : null,
+          h("tr", { style: "font-weight:700" }, h("td", {}, "Total in the Audit"), h("td", { style: "text-align:right" }, fmt.format(ob.total)))))));
+    }
     if (a.monthly && a.monthly.length > 1) {
       const pk = a.profit_known === false ? "kept" : "real_profit";
       const max = Math.max(...a.monthly.map((m) => m[pk]), 1);
@@ -3664,15 +3678,22 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     const tk = (ico, num, label, note, hi) => h("div", { class: "tkk" + (hi ? " hi" : "") }, h("div", { class: "tkico" }, icon(IC[ico])),
       h("span", { class: "tkn" }, num), h("span", { class: "tkl" }, label), h("span", { class: "tkx" }, note));
     const mn = (n, c) => [fmt.format(Math.round(n || 0)), h("small", {}, c)];
+    // each platform's sales are divided by that platform's own spend; sales of a platform whose spend can't be read are left out
+    const backNote = (r) => {
+      const bp = r.by_platform || {}, name = { tiktok: "TikTok", meta: "Meta" };
+      const parts = Object.keys(bp).filter((k) => bp[k].spend).map((k) => name[k] + " " + (bp[k].back_per_1 != null ? bp[k].back_per_1.toFixed(2) : "–") + "×");
+      const out_ = Object.keys(r.left_out || {}).map((k) => r.left_out[k].orders + " " + name[k] + " order" + (r.left_out[k].orders === 1 ? "" : "s") + " not counted: no " + name[k] + " spend to compare");
+      return (parts.length > 1 ? parts.join(" · ") : "money kept per 1 " + cur + " of its own ad spend") + (out_.length ? " · " + out_.join(", ") : "");
+    };
     out.push(h("section", { class: "tkkpis", "aria-label": "Key numbers" },
       tk("orders", sh ? fmt.format(sh.orders) : "–", "Orders", sh ? fmt.format(Math.round(sh.revenue)) + " " + cur + " kept after refunds" : "Shopify numbers aren't available yet", true),
       tk("spend", pr && pr.spend != null ? mn(pr.spend, cur) : "–", "Ad spend", pr && pr.spend != null ? "on the campaigns ProAds built" : "not readable yet"),
       tk("clicks", pr && pr.clicks != null ? fmt.format(pr.clicks) : "–", "Clicks", pr && pr.clicks != null ? "on the campaigns ProAds built" : "not readable yet"),
       tk("bought", pr ? fmt.format(pr.orders || 0) : "–", "Purchases from ads", pr ? (pr.orders ? fmt.format(Math.round(pr.money || 0)) + " " + cur + " kept · " + (pr.orders_by.tiktok || 0) + " TikTok, " + (pr.orders_by.meta || 0) + " Meta" : "none proven from an ad click yet") : ""),
       tk("cost", pr && pr.cost_per_order != null ? mn(pr.cost_per_order, cur) : "–", "Cost per purchase", pr && pr.cost_per_order != null ? "ad spend ÷ purchases from ads" : "needs a purchase from an ad"),
-      tk("back", pr && pr.back_per_1 != null ? pr.back_per_1.toFixed(2) : "–", "Back per 1 spent", pr && pr.back_per_1 != null ? "money kept from ads for each 1 " + cur + " of ad spend" : "needs spend and a purchase from an ad"),
-      tk("meta", pr ? fmt.format(pr.sent_meta || 0) : "–", "Meta purchases", pr && pr.meta_sent_total ? "accepted by Meta" + (pr.meta_sent_total > pr.sent_meta ? " · " + (pr.meta_sent_total - pr.sent_meta) + " not accepted" : "") : "nothing sent to Meta yet"),
-      tk("tiktok", pr ? fmt.format(pr.sent_tiktok || 0) : "–", "TikTok purchases", pr && pr.tiktok_sent_total ? "accepted by TikTok" + (pr.tiktok_sent_total > pr.sent_tiktok ? " · " + (pr.tiktok_sent_total - pr.sent_tiktok) + " not accepted" : "") : "nothing sent to TikTok yet")));
+      tk("back", pr && pr.back_per_1 != null ? pr.back_per_1.toFixed(2) : "–", "Back per 1 spent", pr && pr.back_per_1 != null ? backNote(pr) : "needs spend and a purchase from an ad"),
+      tk("meta", pr ? fmt.format(pr.sent_meta || 0) : "–", "Sent to Meta", pr && pr.meta_sent_total ? "paid orders Meta accepted, from any source" + (pr.meta_sent_total > pr.sent_meta ? " · " + (pr.meta_sent_total - pr.sent_meta) + " not accepted" : "") : "nothing sent to Meta yet"),
+      tk("tiktok", pr ? fmt.format(pr.sent_tiktok || 0) : "–", "Sent to TikTok", pr && pr.tiktok_sent_total ? "paid orders TikTok accepted, not only from TikTok ads" + (pr.tiktok_sent_total > pr.sent_tiktok ? " · " + (pr.tiktok_sent_total - pr.sent_tiktok) + " not accepted" : "") : "nothing sent to TikTok yet")));
     if (sh && sh.history_limit) out.push(h("p", { class: "small", style: "margin:-6px 0 0" }, sh.history_limit));
     // the Shopify orders
     if (ot && ot.orders && ot.orders.length) {
@@ -3701,7 +3722,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
           h("div", { class: "tkring" }, h("svg", { viewBox: "0 0 132 132", "aria-hidden": "true" }, h("circle", { cx: 66, cy: 66, r: 54, fill: "none", stroke: "var(--line)", "stroke-width": 12 }),
             h("circle", { cx: 66, cy: 66, r: 54, fill: "none", stroke: "var(--violet)", "stroke-width": 12, "stroke-linecap": "round", "stroke-dasharray": C, "stroke-dashoffset": C * (1 - Math.max(0, Math.min(100, x.score)) / 100) })), h("b", {}, x.score + "%")),
           h("div", { style: "display:flex;flex-direction:column;gap:12px" }, h("b", { style: "font-size:18px" }, x.label), h("span", { class: "small", style: "font-size:14px" }, x.tip),
-            h("div", { class: "tkpf" }, h("div", {}, h("b", {}, fmt.format(pr.sent_tiktok || 0)), h("span", {}, "purchases via TikTok")), h("div", {}, h("b", {}, fmt.format(pr.sent_meta || 0)), h("span", {}, "purchases via Meta")))))));
+            h("div", { class: "tkpf" }, h("div", {}, h("b", {}, fmt.format(pr.sent_tiktok || 0)), h("span", {}, "paid orders sent to TikTok")), h("div", {}, h("b", {}, fmt.format(pr.sent_meta || 0)), h("span", {}, "paid orders sent to Meta")))))));
     }
     return out;
   }

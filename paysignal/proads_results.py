@@ -41,14 +41,33 @@ def build(purchases, refunded: Callable, since: Optional[datetime], campaigns: l
             kept[src] += k
     n_orders, money = orders["tiktok"] + orders["meta"], kept["tiktok"] + kept["meta"]
     sp = spend.get("spend") if spend.get("known") else None
-    return {
+    # Return per platform: a platform's sales are only ever divided by that platform's own spend. A platform whose spend ProAds
+    # can't read (or that has no ProAds campaign) is left out of the total, never mixed into another platform's return.
+    plat = {}
+    for k_, bp in (spend.get("by_platform") or {}).items():
+        s_ = bp.get("spend") if bp.get("known") else None
+        plat[k_] = {"spend": round(s_, 2) if s_ is not None else None, "orders": orders[k_], "money": round(kept[k_], 2),
+                    "back_per_1": round(kept[k_] / s_, 2) if s_ else None,
+                    "cost_per_order": round(s_ / orders[k_], 2) if s_ and orders[k_] else None}
+    if plat:
+        counted = [k_ for k_, v in plat.items() if v["spend"]]
+        c_spend = sum(plat[k_]["spend"] for k_ in counted)
+        c_money = sum(plat[k_]["money"] for k_ in counted)
+        c_orders = sum(plat[k_]["orders"] for k_ in counted)
+        left_out = {k_: {"orders": plat[k_]["orders"], "money": plat[k_]["money"]} for k_ in plat if k_ not in counted and plat[k_]["orders"]}
+        sp_ret, money_ret, orders_ret = c_spend or None, c_money, c_orders
+    else:
+        left_out, sp_ret, money_ret, orders_ret = {}, sp, money, n_orders
+    return {"by_platform": plat, "left_out": left_out,
+            "back_per_1_all": round(money_ret / sp_ret, 2) if sp_ret else None,
+            "cost_per_order_all": round(sp_ret / orders_ret, 2) if sp_ret and orders_ret else None,
         "since": int(since.timestamp()) if since else None,
         "campaigns": len(campaigns), "live": sum(1 for c in campaigns if c.get("status") in ("ACTIVE", "ENABLE", "live")),
         "campaign_list": campaigns[:8],
         "spend": round(sp, 2) if sp is not None else None, "clicks": spend.get("clicks") if spend.get("known") else None,
         "orders": n_orders, "orders_by": orders, "money": round(money, 2),
-        "back_per_1": round(money / sp, 2) if sp else None,
-        "cost_per_order": round(sp / n_orders, 2) if sp and n_orders else None,
+        "back_per_1": round(money_ret / sp_ret, 2) if sp_ret else None,
+        "cost_per_order": round(sp_ret / orders_ret, 2) if sp_ret and orders_ret else None,
         "sent_meta": sent.get("meta") or 0, "sent_tiktok": sent.get("tiktok") or 0, "buyers": buyers,
     }
 
