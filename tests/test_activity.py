@@ -206,3 +206,15 @@ def test_a_fixed_problem_stops_looking_like_an_alert_and_the_feed_has_a_period(s
     s.tiktok.db.commit()
     assert c.get("/activity/shop?period=30", headers=H).json["counts"]["tiktok_accepted"] == 0
     assert c.get("/activity/shop", headers=H).json["counts"]["tiktok_accepted"] == 1
+
+
+def test_core_counts_the_last_24_hours_whatever_period_is_picked(st):
+    app, s = st
+    c = app.test_client()
+    now = datetime.now(timezone.utc)
+    s.ingest("shop", [Payment(client_id="shop", source="shopify", external_id="y1", kind="purchase", amount=50.0, currency="AED", occurred_at=now - timedelta(hours=10), email="a@x.com")])
+    s.tiktok.db.execute("INSERT INTO tiktok_delivered (client_id, pixel_code, event_id, sent_at, status, reason) VALUES ('shop','px','y1',?, 'accepted', NULL)", (int((now - timedelta(hours=10)).timestamp()),))
+    s.tiktok.db.commit()
+    for period in ("", "7", "today"):
+        r = c.get("/activity/shop?period=" + period, headers=H).json
+        assert r["last24"] >= 1, period

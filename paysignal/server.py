@@ -2779,11 +2779,6 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             bad = (state.ads_cache.get(("ttgroups", client_id)) or (0, []))
             bal_mail = db.execute("SELECT sent_at FROM client_mails WHERE client_id=? AND kind='tt_balance' ORDER BY sent_at DESC LIMIT 1",
                                   (client_id,)).fetchone()
-        tt = [r for r in tt if r[0] >= cutoff]
-        meta = [r for r in meta if r[0] >= cutoff]
-        mails = [r for r in mails if r[1] >= cutoff]
-        tt_l = [l for l in tt_l if (l.get("created_at") or 0) >= cutoff]
-        logged = [x for x in logged if x["at"] >= cutoff]
         grp: dict = {}
         for at, status, reason, eid in tt:                              # sales sent to TikTok, one line per day and outcome
             if "refund" in str(eid) and status != "refunded":
@@ -2834,12 +2829,15 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                 kind, text = "kept", text.replace("TikTok shows", "TikTok showed", 1) + " It isn't showing that any more."      # fixed: no longer an alarm
             items.append({"at": x["at"], "kind": kind, "text": text})
         items.sort(key=lambda x: -x["at"])
+        last24 = sum(1 for x in items if x["at"] >= time.time() - 86400)          # always the last 24 hours, whatever period is picked
+        items = [x for x in items if x["at"] >= cutoff]
+        in_p = lambda g: g["at"] >= cutoff
         counts = {
-            "tiktok_accepted": sum(g["n"] for (d, k), g in grp.items() if k == "accepted"),
-            "meta_accepted": int(sum((r[1] or 0) for r in meta if not r[3] and (r[2] or 0) > 0)),
+            "tiktok_accepted": sum(g["n"] for (d, k), g in grp.items() if k == "accepted" and in_p(g)),
+            "meta_accepted": int(sum((r[1] or 0) for r in meta if not r[3] and (r[2] or 0) > 0 and r[0] >= cutoff)),
             "campaigns": len(tt_l) + len(meta_l),
-            "emails": sum(g["n"] for g in mgrp.values()),
-            "kept_out": sum(g["n"] for (d, k), g in grp.items() if k == "refunded") + sum(1 for x in logged if x["kind"] == "merge"),
+            "emails": sum(g["n"] for g in mgrp.values() if in_p(g)),
+            "kept_out": sum(g["n"] for (d, k), g in grp.items() if k == "refunded" and in_p(g)) + sum(1 for x in logged if x["kind"] == "merge" and x["at"] >= cutoff),
         }
         attention = []
         checked_at, problems = bad
@@ -2850,7 +2848,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
                 if b["billing"] and bal_mail and bal_mail[0] >= time.time() - 86400:
                     a["emailed_at"] = bal_mail[0]
                 attention.append(a)
-        return {"items": items[:60], "counts": counts, "attention": attention, "now": int(time.time())}
+        return {"items": items[:60], "counts": counts, "attention": attention, "now": int(time.time()), "last24": last24}
 
     @flask.get("/impact/<client_id>")
     def impact_view(client_id):

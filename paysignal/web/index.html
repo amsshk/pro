@@ -4919,7 +4919,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     const conn = [[(cn.shopify && cn.shopify.configured) || (cn.shopify_app && cn.shopify_app.connected), "Shopify"], [cn.stripe && cn.stripe.configured, "Stripe"],
       [cn.tiktok_ads && cn.tiktok_ads.connected, "TikTok Ads"], [cn.meta_login && cn.meta_login.ready, "Meta"]].filter(([ok]) => ok).map(([, n]) => n);
     const sent = (c.tiktok_accepted || 0) + (c.meta_accepted || 0);
-    const day = (act && act.now ? act.now : Date.now() / 1000) - 86400, n24 = ((act && act.items) || []).filter((i) => i.at >= day).length;
+    const day = (act && act.now ? act.now : Date.now() / 1000) - 86400, n24 = act && act.last24 != null ? act.last24 : ((act && act.items) || []).filter((i) => i.at >= day).length;
     const I = { core: "M12 2l9 5v10l-9 5-9-5V7zM12 12l9-5M12 12v10M12 12L3 7", camp: "M3 17l6-6 4 4 8-8M15 7h6v6", xray: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5",
       link: "M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM19 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM5 17a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM19 17a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3zM6.3 6.3l4 4M17.7 6.3l-4 4M6.3 17.7l4-4M17.7 17.7l-4-4",
       bill: "M3 6h18v12H3zM3 10h18M7 15h3", stats: "M5 20V12M12 20V5M19 20v-9" };
