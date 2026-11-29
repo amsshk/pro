@@ -2518,39 +2518,44 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
         "Connect the TikTok ad account first (Connect > TikTok) to publish. You can still plan here.") : "";
     };
     platformSel.addEventListener("change", syncPlatform); syncPlatform();
-    // settings the client wants kept exactly; the AI fills in the rest
-    const fxName = h("input", { id: "fx-name", maxlength: 100, placeholder: "Leave empty to let ProAds name it" });
-    const fxGroups = h("select", { id: "fx-groups" }, [["", "Let ProAds decide"], ["1", "1"], ["2", "2"], ["3", "3"]].map(([v, l]) => h("option", { value: v }, l)));
-    const fxCountries = [["AE", "UAE"], ["SA", "Saudi"], ["KW", "Kuwait"], ["QA", "Qatar"], ["BH", "Bahrain"], ["OM", "Oman"]]
-      .map(([c, l]) => ({ c, box: h("input", { type: "checkbox", value: c }), l }));
-    const fxOpt = h("select", { id: "fx-opt" }, [["", "Let ProAds decide"], ["purchase", "Purchase"], ["checkout", "Initiate checkout"], ["add_to_cart", "Add to cart"]].map(([v, l]) => h("option", { value: v }, l)));
-    const fxAds = [];
-    const fxAdsBox = h("div", { style: "display:flex;flex-direction:column;gap:8px" });
-    const addFxAd = () => {
-      if (fxAds.length >= 5) return;
-      const head = h("input", { maxlength: 40, placeholder: "Headline (up to 40)" }), text = h("input", { maxlength: 100, placeholder: "Caption (up to 100)", dir: "auto" });
-      fxAds.push({ head, text }); fxAdsBox.append(h("div", { class: "grid2" }, head, text));
+    // settings the client wants kept exactly; the AI fills in the rest (one box for Manual, one for Guided)
+    const makeFixed = (sfx) => {
+      const fxName = h("input", { id: "fx-name" + sfx, maxlength: 100, placeholder: "Leave empty to let ProAds name it" });
+      const fxGroups = h("select", { id: "fx-groups" + sfx }, [["", "Let ProAds decide"], ["1", "1"], ["2", "2"], ["3", "3"]].map(([v, l]) => h("option", { value: v }, l)));
+      const fxCountries = [["AE", "UAE"], ["SA", "Saudi"], ["KW", "Kuwait"], ["QA", "Qatar"], ["BH", "Bahrain"], ["OM", "Oman"]]
+        .map(([c, l]) => ({ c, box: h("input", { type: "checkbox", value: c }), l }));
+      const fxOpt = h("select", { id: "fx-opt" + sfx }, [["", "Let ProAds decide"], ["purchase", "Purchase"], ["checkout", "Initiate checkout"], ["add_to_cart", "Add to cart"]].map(([v, l]) => h("option", { value: v }, l)));
+      const fxAds = [];
+      const fxAdsBox = h("div", { style: "display:flex;flex-direction:column;gap:8px" });
+      const addFxAd = () => {
+        if (fxAds.length >= 5) return;
+        const head = h("input", { maxlength: 40, placeholder: "Headline (up to 40)" }), text = h("input", { maxlength: 100, placeholder: "Caption (up to 100)", dir: "auto" });
+        fxAds.push({ head, text }); fxAdsBox.append(h("div", { class: "grid2" }, head, text));
+      };
+      addFxAd();
+      const el = h("details", { class: "tkadv" }, h("summary", {}, "Your settings (optional, TikTok)"),
+        h("div", { style: "display:flex;flex-direction:column;gap:10px;margin-top:8px" },
+          h("p", { class: "small", style: "margin:0" }, "Fill in only what must stay exactly as written. ProAds chooses everything you leave empty."),
+          h("label", { class: "f", for: "fx-name" + sfx }, "Campaign name", fxName),
+          h("div", { class: "f" }, "Countries", h("div", { style: "display:flex;flex-wrap:wrap;gap:12px" }, fxCountries.map(x => h("label", { style: "display:flex;gap:6px;align-items:center" }, x.box, x.l)))),
+          h("div", { class: "grid2" }, h("label", { class: "f", for: "fx-groups" + sfx }, "Ad groups", fxGroups), h("label", { class: "f", for: "fx-opt" + sfx }, "Optimization event", fxOpt)),
+          h("div", { class: "f" }, "Ads (headline and caption)", fxAdsBox),
+          h("button", { class: "btn", type: "button", onclick: addFxAd }, "Add another ad")));
+      const get = () => {
+        const f = {};
+        if (fxName.value.trim()) f.name = fxName.value.trim();
+        const cs = fxCountries.filter(x => x.box.checked).map(x => x.c); if (cs.length) f.countries = cs;
+        if (fxGroups.value) f.ad_groups = Number(fxGroups.value);
+        if (fxOpt.value) f.optimization = fxOpt.value;
+        const ads = fxAds.map(a => ({ headline: a.head.value.trim(), primary_text: a.text.value.trim() })).filter(a => a.headline || a.primary_text);
+        if (ads.length) f.ads = ads;
+        return Object.keys(f).length ? f : null;
+      };
+      return { el, get };
     };
-    addFxAd();
-    const fixedBox = h("details", { class: "tkadv" }, h("summary", {}, "Fixed settings (optional, TikTok)"),
-      h("div", { style: "display:flex;flex-direction:column;gap:10px;margin-top:8px" },
-        h("p", { class: "small", style: "margin:0" }, "Fill in only what must stay exactly as written. ProAds chooses everything you leave empty."),
-        h("label", { class: "f", for: "fx-name" }, "Campaign name", fxName),
-        h("div", { class: "f" }, "Countries", h("div", { style: "display:flex;flex-wrap:wrap;gap:12px" }, fxCountries.map(x => h("label", { style: "display:flex;gap:6px;align-items:center" }, x.box, x.l)))),
-        h("div", { class: "grid2" }, h("label", { class: "f", for: "fx-groups" }, "Ad groups", fxGroups), h("label", { class: "f", for: "fx-opt" }, "Optimization event", fxOpt)),
-        h("div", { class: "f" }, "Ads (headline and caption)", fxAdsBox),
-        h("button", { class: "btn", type: "button", onclick: addFxAd }, "Add another ad")));
-    const fixedSettings = () => {
-      if (platformSel.value !== "tiktok") return null;
-      const f = {};
-      if (fxName.value.trim()) f.name = fxName.value.trim();
-      const cs = fxCountries.filter(x => x.box.checked).map(x => x.c); if (cs.length) f.countries = cs;
-      if (fxGroups.value) f.ad_groups = Number(fxGroups.value);
-      if (fxOpt.value) f.optimization = fxOpt.value;
-      const ads = fxAds.map(a => ({ headline: a.head.value.trim(), primary_text: a.text.value.trim() })).filter(a => a.headline || a.primary_text);
-      if (ads.length) f.ads = ads;
-      return Object.keys(f).length ? f : null;
-    };
+    const fxMan = makeFixed(""), fxGuide = makeFixed("-g");
+    const fixedBox = fxMan.el;
+    const fixedSettings = () => (platformSel.value === "tiktok" ? fxMan.get() : null);
     const showFixed = () => { fixedBox.style.display = platformSel.value === "tiktok" ? "" : "none"; };
     platformSel.addEventListener("change", showFixed); showFixed();
     const out = h("div", { style: "display:flex;flex-direction:column;gap:12px" });
@@ -2587,6 +2592,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       aBuyNote.textContent = t[2] + (aBuy.value === "auction" ? "" : " ProAds can't create this one yet: it is booked with TikTok. Use Auction here, or set it up in TikTok Ads Manager.");
       aBtn.disabled = aBuy.value !== "auction";
     });
+    const aGuideNote = h("p", { class: "small", style: "margin:0" });
     const aMsg = h("p", { class: "small", style: "margin:0;color:var(--amber)", role: "alert" });
     const aBtn = h("button", { class: "btn btn-primary", type: "submit" }, "Build and create it for me");
     const step = (t) => out.replaceChildren(loading(t));
@@ -2596,7 +2602,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       const stop = (why) => { out.replaceChildren(h("p", { class: "small", style: "margin:0;color:var(--amber)", role: "alert" }, why + " Finish it here: add what is missing, then publish."), plan ? renderPlan(plan) : null); };
       try {
         step("Step 1 of 3: planning the campaign. This can take up to a minute…");
-        plan = await post("/campaign/" + cid(), { daily_budget: Number(aBudget.value), goal: "", conversion: "purchase", notes: "", platform: "tiktok", tiktok_goal: aGoal.value });
+        plan = await post("/campaign/" + cid(), { daily_budget: Number(aBudget.value), goal: "", conversion: "purchase", notes: "", platform: "tiktok", tiktok_goal: aGoal.value, fixed: curMode === "guided" ? fxGuide.get() : null });
         if (plan.problems && plan.problems.length) { stop("The plan needs a fix first: " + plan.problems.join("; ") + "."); return; }
         const p = plan.plan, sales = !p.goal || p.goal === "sales";
         step("Step 2 of 3: choosing your videos…");
@@ -2640,18 +2646,24 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       if (!ttA.advertiser_id) { aMsg.textContent = "Connect the TikTok ad account first (Connect > TikTok)."; return; }
       aBtn.disabled = true; await runAuto(); aBtn.disabled = false;
     } },
-      h("p", { class: "small", style: "margin:0" }, "ProAds does everything: writes the campaign, picks your videos and the right Pixel, and creates it in TikTok switched off. Nothing spends until you press Go live."),
+      aGuideNote,
       h("label", { class: "f", for: "a-goal" }, "What the campaign is for", aGoal),
+      h("label", { class: "f", for: "a-budget" }, "Daily budget (" + (ttA.currency || "AED") + ")", aBudget),
       h("label", { class: "f", for: "a-buy" }, "Buying type", aBuy), aBuyNote,
-      aMsg, aBtn);
+      fxGuide.el, aMsg, aBtn);
     const modeBtn = (label, key) => h("button", { class: "chip", type: "button", "aria-pressed": "false", onclick: () => setMode(key) }, label);
-    const bAuto = modeBtn("Fully automated", "auto"), bMan = modeBtn("Manual", "manual");
+    const bAuto = modeBtn("Fully automated", "auto"), bGuide = modeBtn("Guided", "guided"), bMan = modeBtn("Manual", "manual");
+    let curMode = "auto";
     const setMode = (m) => {
-      autoForm.style.display = m === "auto" ? "flex" : "none"; campForm.style.display = m === "auto" ? "none" : "flex";
-      bAuto.setAttribute("aria-pressed", String(m === "auto")); bMan.setAttribute("aria-pressed", String(m !== "auto"));
+      curMode = m; const a = m === "auto" || m === "guided";
+      autoForm.style.display = a ? "flex" : "none"; campForm.style.display = a ? "none" : "flex";
+      fxGuide.el.style.display = m === "guided" ? "" : "none"; if (m === "guided") fxGuide.el.open = true;
+      aGuideNote.textContent = m === "guided" ? "You set the details below. ProAds still writes the rest, picks your videos and the Pixel, and creates it in TikTok switched off."
+        : "ProAds does everything: writes the campaign, picks your videos and the right Pixel, and creates it in TikTok switched off. Nothing spends until you press Go live.";
+      bAuto.setAttribute("aria-pressed", String(m === "auto")); bGuide.setAttribute("aria-pressed", String(m === "guided")); bMan.setAttribute("aria-pressed", String(m === "manual"));
       out.replaceChildren();
     };
-    const modeBar = h("div", { style: "display:flex;gap:8px", role: "group", "aria-label": "How to build" }, bAuto, bMan);
+    const modeBar = h("div", { style: "display:flex;gap:8px;flex-wrap:wrap", role: "group", "aria-label": "How to build" }, bAuto, bGuide, bMan);
     setMode(ttA.advertiser_id ? "auto" : "manual");
     const hist = h("div", { class: "scroll" }, loading());
     const when = (x) => x ? new Date(x.replace(" ", "T") + "Z").toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
