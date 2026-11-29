@@ -4047,6 +4047,21 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         log.info("%s created TikTok campaign %s (off)", client_id, launch["campaign_id"])
         return launch
 
+    def who_did() -> str:
+        """Who pressed go-live / pause: an AI key (by its name), a sign-in to ProAds, or the business's access key."""
+        key = getattr(g, "ai_key", None)
+        if getattr(g, "ai_client", None) and key:
+            return f'the AI key "{key.get("label") or "AI"}"'
+        given = request.headers.get("X-API-Key", "")
+        with state.lock:
+            session = bool(given) and bool(state.accounts.session_client(given))
+        return "someone signed in to ProAds" if session else "the business access key"
+
+    def log_switch(cid: str, name: str, platform: str, status: str, campaign_id: str) -> None:
+        on = status == "ACTIVE"
+        state.activity.log(cid, "campaign_action", f'Campaign "{name}" ({platform}) was {"switched on" if on else "paused"} by {who_did()}.',
+                           f"{campaign_id}:{status}:{int(time.time())}")
+
     @flask.post("/campaign/<client_id>/tiktok-launch/<campaign_id>")
     def campaign_tiktok_launch(client_id, campaign_id):
         """Go live or pause on TikTok. Going live needs {"confirm": true}: from then on TikTok spends the budget."""
@@ -4081,6 +4096,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             if status == "ACTIVE" and not is_admin(client_id):
                 state.billing.start_ads_trial(client_id)
         log.info("%s set TikTok campaign %s to %s", client_id, campaign_id, status)
+        log_switch(client_id, launch.get("name") or campaign_id, "TikTok", status, campaign_id)
         notify_campaign(client_id, launch.get("name") or campaign_id, "TikTok", status)
         return {**launch, "status": status, "adgroup_ids": []}
 
@@ -4854,6 +4870,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             if status == "ACTIVE" and not is_admin(client_id):
                 state.billing.start_ads_trial(client_id)
         log.info("%s set campaign %s to %s", client_id, campaign_id, status)
+        log_switch(client_id, launch.get("name") or campaign_id, "Facebook & Instagram", status, campaign_id)
         notify_campaign(client_id, launch.get("name") or campaign_id, "Facebook & Instagram", status)
         return {**launch, "status": status}
 

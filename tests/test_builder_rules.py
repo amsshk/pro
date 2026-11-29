@@ -142,3 +142,14 @@ def test_tiktok_plan_has_no_film_text_and_research_failure_is_not_shown():
     p = a.tidy_tiktok({"name": "N", "ad_sets": [{"name": "a", "ads": [{"headline": "h", "video_brief": "Film a hand spraying perfume"}]}]}, "sales", {})
     assert p["ad_sets"][0]["ads"][0]["video_brief"] == ""
     assert p["ad_sets"][0]["ads"][0]["why"] == "" and p["rationale"] == ""
+
+
+def test_go_live_and_pause_say_who_did_it(app):  # noqa: F811
+    c, st, ids = setup_publish(app)
+    body = {"plan": PLAN, "media": {"0-0": f"media:{ids[0]}", "0-1": f"media:{ids[1]}"}, "landing_url": "bynawi.com", "pixel_id": "777", "event": "purchase"}
+    cid = c.post("/campaign/shop/publish-tiktok", json=body, headers=H).json["campaign_id"]
+    assert c.post(f"/campaign/shop/tiktok-launch/{cid}", json={"action": "live", "confirm": True}, headers=H).status_code == 200
+    assert c.post(f"/campaign/shop/tiktok-launch/{cid}", json={"action": "pause"}, headers=H).status_code == 200
+    texts = [i["text"] for i in c.get("/activity/shop", headers=H).json["items"]]
+    assert any("was switched on by the business access key" in t for t in texts)
+    assert any("was paused by the business access key" in t for t in texts)
