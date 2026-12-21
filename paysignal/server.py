@@ -5923,8 +5923,10 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
     # ---------------- password reset ----------------
     def public_base() -> str:
         configured = os.environ.get("PROADS_PUBLIC_URL", "").strip().rstrip("/")
-        if configured:
+        if configured and "ezdevsoft" not in configured:
             return configured
+        if configured:
+            return "https://proads.procap.dev"
         proto = request.headers.get("X-Forwarded-Proto", request.scheme)
         return f"{proto}://{request.host}"
 
@@ -7790,8 +7792,10 @@ table{{width:100%;border-collapse:collapse;font-size:14px}}td,th{{text-align:lef
     # ---------------- Shopify app connection ----------------
     def public_url() -> str:
         configured = shopify_app.settings()["public_url"]
-        if configured:
+        if configured and "ezdevsoft" not in configured:
             return configured
+        if configured:
+            return "https://proads.procap.dev"
         proto = request.headers.get("X-Forwarded-Proto", request.scheme)
         return f"{proto}://{request.host}"
 
