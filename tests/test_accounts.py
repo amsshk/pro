@@ -128,7 +128,7 @@ def test_one_account_cannot_read_another(app):
 def test_ad_events_with_consent(app):
     c = app.test_client()
     r = c.post("/auth/signup", json=dict(GOOD, ads_consent=True, fbp="fb.1.1.123", fbclid="CLICK",
-                                         source_url="https://pro.ezdevsoft.net/?fbclid=CLICK#signup"),
+                                         source_url="https://proads.procap.dev/?fbclid=CLICK#signup"),
                headers={"User-Agent": "Test", "X-Forwarded-For": "5.6.7.8"}).json
     ev, res = sent(app, 1)[0]
     assert ev["event_name"] == "CompleteRegistration" and ev["event_id"] == r["event_id"]

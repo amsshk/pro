@@ -110,7 +110,7 @@ def to_xlsx(data: dict) -> bytes:
     ws["B1"] = "ProAds sales report"
     ws["B1"].font = Font(bold=True, size=16)
     ws["B2"] = f"{data.get('business', '')} · {period_label(data)}"
-    ws["B3"] = f"Made {datetime.now(timezone.utc):%d %b %Y %H:%M} UTC · pro.ezdevsoft.net"
+    ws["B3"] = f"Made {datetime.now(timezone.utc):%d %b %Y %H:%M} UTC · proads.procap.dev"
     ws["B3"].font = Font(color="6B6F66", size=9)
     ws.row_dimensions[1].height = 24
     rows = _summary_rows(data)
@@ -181,7 +181,7 @@ def to_pdf(data: dict) -> bytes:
         c.line(18 * mm, 14 * mm, A4[0] - 18 * mm, 14 * mm)
         c.setFont("Helvetica", 8)
         c.setFillColor(muted)
-        c.drawString(18 * mm, 9.5 * mm, "Made with ProAds · pro.ezdevsoft.net")
+        c.drawString(18 * mm, 9.5 * mm, "Made with ProAds · proads.procap.dev")
         c.drawRightString(A4[0] - 18 * mm, 9.5 * mm, f"Page {doc.page}")
         c.restoreState()
 

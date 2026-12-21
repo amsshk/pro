@@ -3044,7 +3044,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
         """Ad-test reminder emails: a day before the end, at the end, and 3 days after (no paid plan only)."""
         if not mailer.available():
             return
-        base = os.environ.get("PROADS_PUBLIC_URL", "").strip().rstrip("/") or "https://pro.ezdevsoft.net"
+        base = os.environ.get("PROADS_PUBLIC_URL", "").strip().rstrip("/") or "https://proads.procap.dev"
         with state.lock:
             rows = state.store.db.execute("SELECT client_id FROM billing WHERE ads_trial_started IS NOT NULL").fetchall()
         for (cid,) in rows:
@@ -3077,7 +3077,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
 
     # ---------------- automatic client emails: orders, weekly report, campaign live/paused, plan renewal ----------------
     def mail_base() -> str:
-        return os.environ.get("PROADS_PUBLIC_URL", "").strip().rstrip("/") or "https://pro.ezdevsoft.net"
+        return os.environ.get("PROADS_PUBLIC_URL", "").strip().rstrip("/") or "https://proads.procap.dev"
 
     def client_address(cid: str):
         """(email, business name) to write to, or None."""
@@ -6019,7 +6019,7 @@ def create_app(clients: dict | None = None, db_path: str | None = None, start_wo
             ("Data saved on the permanent disk", db.startswith("/var/data/"),
              "Set PAYSIGNAL_DB to /var/data/paysignal.db, or data is lost on every deploy."),
             ("Website address set", bool(env("PROADS_PUBLIC_URL")),
-             "Set PROADS_PUBLIC_URL to https://pro.ezdevsoft.net."),
+             "Set PROADS_PUBLIC_URL to https://proads.procap.dev."),
             ("Contact email on privacy pages", bool(env("PROADS_CONTACT_EMAIL")),
              "Set PROADS_CONTACT_EMAIL, e.g. admin@ezdevsoft.net."),
             ("Password reset emails", mailer.available(),

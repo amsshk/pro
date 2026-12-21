@@ -156,7 +156,7 @@ SYSTEM_TIKTOK = (
 )
 
 PROADS_PRODUCT = (
-    "ProAds (pro.ezdevsoft.net) is free software for UAE businesses and agencies that advertise on Instagram, "
+    "ProAds (proads.procap.dev) is free software for UAE businesses and agencies that advertise on Instagram, "
     "Facebook and TikTok. A business uploads its sales list (Excel/CSV) or connects Shopify and gets a free audit "
     "in its first week: discount codes that lose money, products that get refunded most, posts that bring buyers "
     "versus posts that only get likes, real profit after refunds, repeat customers, and a to-do list. Every post "

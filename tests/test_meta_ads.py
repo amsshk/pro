@@ -148,7 +148,7 @@ def test_own_campaign_is_planned_for_signups(tmp_path):
     app.extensions["paysignal"].ai = MetaAI(api_key="k", session=s)
     r = app.test_client().post("/campaign/pro", json={"daily_budget": 40}, headers=ADMIN)
     brief = s.calls[0]["body"]["messages"][1]["content"]
-    assert '"conversion": "signup"' in brief and "ProAds (pro.ezdevsoft.net)" in brief
+    assert '"conversion": "signup"' in brief and "ProAds (proads.procap.dev)" in brief
     assert r.json["plan"]["objective"] == "OUTCOME_LEADS" and r.json["can_publish"]
     assert r.json["landing_url"] == "https://pro.example.net/"
 

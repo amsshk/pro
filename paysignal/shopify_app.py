@@ -7,7 +7,7 @@ Setup (once, by the ProAds owner):
      Compliance webhooks (customers/data_request, customers/redact, shop/redact):
                     https://<your domain>/webhooks/shopify-compliance
   2. Server settings: SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET, PROADS_SECRET_KEY,
-     and PROADS_PUBLIC_URL (e.g. https://pro.ezdevsoft.net).
+     and PROADS_PUBLIC_URL (e.g. https://proads.procap.dev).
 
 Shopify limits (as of Nov 2026):
   - read_orders covers the last 60 days. Older orders need read_all_orders, which a

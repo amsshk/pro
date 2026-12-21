@@ -30,7 +30,7 @@ MIN_SIDE_OK = 600          # Meta's feed minimum is about 600 px; 1080 is ideal
 GOOD_SIDE = 1080
 TINY = 200
 SKIP_WORDS = re.compile(r"(logo|icon|favicon|sprite|pixel|spacer|badge|payment|avatar|placeholder|loader|arrow)", re.I)
-UA = "ProAdsMediaBot/1.0 (+https://pro.ezdevsoft.net)"
+UA = "ProAdsMediaBot/1.0 (+https://proads.procap.dev)"
 
 
 class MediaError(Exception):

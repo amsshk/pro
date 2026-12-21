@@ -1,4 +1,4 @@
-"""Client results shown on the public website (pro.ezdevsoft.net), managed by the ProAds admin.
+"""Client results shown on the public website (proads.procap.dev), managed by the ProAds admin.
 
 A result shows only when it is marked published AND the admin confirms the client approved it. Each one carries
 where its numbers come from and the period they cover, so a visitor (or an AI reading the page) can see what was

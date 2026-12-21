@@ -253,7 +253,7 @@ def sample(kind: str) -> dict:
         "plan_ended": {},
         "welcome": {}, "connected": {"platform": "Shopify"},
         "comeback_1": {"step": "store"}, "comeback_2": {"step": "ads"}, "comeback_3": {"step": "campaign"},
-        "news": {"title": "How to read your TikTok results", "summary": "Three numbers that matter.", "url": "https://pro.ezdevsoft.net/news"},
+        "news": {"title": "How to read your TikTok results", "summary": "Three numbers that matter.", "url": "https://proads.procap.dev/news"},
         "receipt": {"amount": 299.0, "currency": "AED", "number": "PROADS-0001", "what": "ProAds Pro, monthly",
                     "date": "28 Nov 2026", "url": "https://invoice.stripe.com/i/sample", "pdf": ""},
         "tt_balance": {"campaign": "BYNAWI GCC Purchase Conversions"},

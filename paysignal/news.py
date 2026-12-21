@@ -288,7 +288,7 @@ def cover_png(title: str) -> bytes:
     for ln in lines:
         d.text((80, y), ln, font=big, fill=(10, 10, 10))
         y += 80
-    d.text((80, H - 70), "pro.ezdevsoft.net", font=ImageFont.truetype(FONT, 26) if os.path.exists(FONT) else small, fill=(74, 118, 0))
+    d.text((80, H - 70), "proads.procap.dev", font=ImageFont.truetype(FONT, 26) if os.path.exists(FONT) else small, fill=(74, 118, 0))
     out = io.BytesIO()
     im.save(out, "PNG", optimize=True)
     return out.getvalue()

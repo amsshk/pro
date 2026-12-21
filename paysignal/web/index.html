@@ -1424,7 +1424,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
       out, list);
   }
 
-  // ---------- Results on the website (admin): client results shown on pro.ezdevsoft.net ----------
+  // ---------- Results on the website (admin): client results shown on proads.procap.dev ----------
   function resultsCard() {
     const card = h("section", { class: "card", "aria-labelledby": "res-h" });
     const base = "/admin/" + cid() + "/results";
@@ -1477,7 +1477,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
     return card;
   }
 
-  // ---------- ProAds News (admin): articles on pro.ezdevsoft.net/news so ProAds advertises itself on Google ----------
+  // ---------- ProAds News (admin): articles on proads.procap.dev/news so ProAds advertises itself on Google ----------
   function newsCard() {
     const card = h("section", { class: "card", "aria-labelledby": "news-h" });
     const listBox = h("div", { style: "display:flex;flex-direction:column;gap:8px" }, loading());
@@ -1689,7 +1689,7 @@ const campState = (st) => CAMP_STATE[st] || "Paused";
                   b.disabled = false; } }, "Set ad test days");
                 return h("span", { style: "display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap" }, now_, n, b);
               })(), delButton(a))))))))
-          : h("p", { class: "sub", style: "margin:0" }, "No one has signed up yet. Share pro.ezdevsoft.net or start your first ad.")));
+          : h("p", { class: "sub", style: "margin:0" }, "No one has signed up yet. Share proads.procap.dev or start your first ad.")));
   }
 
   function digestCard() {

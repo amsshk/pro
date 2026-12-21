@@ -45,7 +45,7 @@ def env(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "gsecret")
     monkeypatch.setenv("FACEBOOK_LOGIN_APP_ID", "fbapp")
     monkeypatch.setenv("FACEBOOK_LOGIN_APP_SECRET", "fbsecret")
-    monkeypatch.setenv("PROADS_PUBLIC_URL", "https://pro.ezdevsoft.net")
+    monkeypatch.setenv("PROADS_PUBLIC_URL", "https://proads.procap.dev")
 
 
 def start(c, provider, **q):
@@ -72,7 +72,7 @@ def test_google_new_customer_full_flow(app, env):
     state.social_http = p
     c = app.test_client()
     q = start(c, "google", utm=json.dumps({"utm_source": "meta", "utm_medium": "paid", "utm_campaign": "launch-thb"}))
-    assert q["redirect_uri"] == ["https://pro.ezdevsoft.net/auth/oauth/google/callback"]
+    assert q["redirect_uri"] == ["https://proads.procap.dev/auth/oauth/google/callback"]
     assert q["code_challenge_method"] == ["S256"] and q["scope"] == ["openid email profile"]
     google_ok(p, q["nonce"][0])
     r = c.get("/auth/oauth/google/callback", query_string={"state": q["state"][0], "code": "abc"})

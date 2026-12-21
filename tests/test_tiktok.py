@@ -95,7 +95,7 @@ def test_bad_pixel_rejected(app):
 def test_proads_signup_goes_to_tiktok_with_click_id(monkeypatch):
     from paysignal import growth
     ev = growth.build_event("CompleteRegistration", {"client_id": "acme", "email": "Owner@Acme.ae", "phone": "+971501234567"},
-                            {"ttclid": "CLICK", "ttp": "TTP", "ip": "1.2.3.4", "ua": "UA", "url": "https://pro.ezdevsoft.net/"}, "signup:acme")
+                            {"ttclid": "CLICK", "ttp": "TTP", "ip": "1.2.3.4", "ua": "UA", "url": "https://proads.procap.dev/"}, "signup:acme")
     tt = ev["_tiktok"]
     assert tt["event"] == "CompleteRegistration" and tt["event_id"] == "signup:acme"
     st = growth.build_event("StartTrial", {"client_id": "acme", "email": "o@a.ae"}, {}, "activate:acme")
